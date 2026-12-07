@@ -86,20 +86,16 @@ class StaffController extends BaseController
             return $this->notFound('Staff not found.');
         }
 
+        if ($user->hasRole('owner') && $request->user()?->id !== $user->id) {
+            return $this->forbidden();
+        }
+
         $validated = $request->validated();
+        if ($user->hasRole('owner') && ($validated['status'] ?? null) === 'inactive') {
+            return $this->forbidden();
+        }
 
-        DB::transaction(function () use ($user, $validated): void {
-            $user->update(array_filter([
-                'name' => $validated['name'] ?? null,
-                'phone' => $validated['phone'] ?? null,
-                'position' => $validated['position'] ?? null,
-                'status' => $validated['status'] ?? null,
-            ]));
-
-            if (isset($validated['roles'])) {
-                $user->syncRoles($validated['roles']);
-            }
-        });
+        $user->update(array_intersect_key($validated, array_flip(['name', 'phone', 'position', 'status'])));
 
         return $this->success($user->fresh(['roles']));
     }
@@ -117,6 +113,10 @@ class StaffController extends BaseController
 
         if ($currentUser instanceof User && $currentUser->id === $user->id) {
             return $this->error('CANNOT_DELETE_SELF', 'You cannot delete your own account.', 403);
+        }
+
+        if ($user->hasRole('owner')) {
+            return $this->forbidden();
         }
 
         $user->update(['status' => 'inactive']);

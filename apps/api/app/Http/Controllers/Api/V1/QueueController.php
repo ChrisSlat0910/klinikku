@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\QueueService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 
 class QueueController extends BaseController
 {
@@ -70,10 +71,7 @@ class QueueController extends BaseController
     public function online(OnlineQueueRequest $request): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
-        $user = $request->user();
-
-        // Online queue only for authenticated patients via PatientAccount
-        $patientAccount = PatientAccount::where('id', $user?->getAuthIdentifier())->first();
+        $patientAccount = Auth::guard('sanctum')->user();
 
         if (! $patientAccount instanceof PatientAccount) {
             return $this->error('UNAUTHORIZED', 'Only registered patients can use online queue.', 403);

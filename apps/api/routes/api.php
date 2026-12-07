@@ -45,6 +45,9 @@ Route::patch('/v1/patients/{id}/consent', PatientConsentController::class)
     ->whereNumber('id')
     ->middleware('auth:sanctum');
 
+Route::post('/v1/queue/online', [QueueController::class, 'online'])
+    ->middleware(['auth:sanctum', 'clinic', 'feature:online_queue']);
+
 // Protected v1 routes
 Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(function (): void {
     Route::prefix('patients')->middleware('staff.permission:queue.register')->group(function (): void {
@@ -58,7 +61,6 @@ Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(functi
     Route::prefix('queue')->group(function (): void {
         Route::get('/', [QueueController::class, 'index'])->middleware('staff.permission:queue.view');
         Route::post('/register', [QueueController::class, 'register'])->middleware('feature:walk_in')->middleware('staff.permission:queue.register');
-        Route::post('/online', [QueueController::class, 'online'])->middleware('feature:online_queue')->middleware('staff.permission:queue.register');
         Route::patch('/{id}/call', [QueueController::class, 'call'])->middleware('staff.permission:queue.call');
         Route::patch('/{id}/complete', [QueueController::class, 'complete'])->middleware('staff.permission:queue.complete');
         Route::patch('/{id}/transfer', [QueueController::class, 'transfer'])->middleware('staff.permission:queue.transfer');
@@ -126,7 +128,7 @@ Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(functi
     // Staff management
     Route::prefix('staff')->group(function (): void {
         Route::get('/', [StaffController::class, 'index'])->middleware('staff.permission:staff.view');
-        Route::post('/', [StaffController::class, 'store'])->middleware('staff.permission:staff.create');
+        Route::post('/', [StaffController::class, 'store'])->middleware('staff.permission:staff.create,owner');
         Route::get('/{id}', [StaffController::class, 'show'])->middleware('staff.permission:staff.view');
         Route::patch('/{id}', [StaffController::class, 'update'])->middleware('staff.permission:staff.edit');
         Route::delete('/{id}', [StaffController::class, 'destroy'])->middleware('staff.permission:staff.delete');
@@ -135,10 +137,10 @@ Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(functi
     // Roles and permissions
     Route::prefix('roles')->group(function (): void {
         Route::get('/', [RoleController::class, 'index'])->middleware('staff.permission:role.view');
-        Route::post('/', [RoleController::class, 'store'])->middleware('staff.permission:role.create');
-        Route::patch('/{id}', [RoleController::class, 'update'])->middleware('staff.permission:role.edit');
-        Route::delete('/{id}', [RoleController::class, 'destroy'])->middleware('staff.permission:role.delete');
-        Route::post('/assign/{userId}', [RoleController::class, 'assign'])->middleware('staff.permission:role.assign');
+        Route::post('/', [RoleController::class, 'store'])->middleware('staff.permission:role.create,owner');
+        Route::patch('/{id}', [RoleController::class, 'update'])->middleware('staff.permission:role.edit,owner');
+        Route::delete('/{id}', [RoleController::class, 'destroy'])->middleware('staff.permission:role.delete,owner');
+        Route::post('/assign/{userId}', [RoleController::class, 'assign'])->middleware('staff.permission:role.assign,owner');
     });
 
     Route::get('/permissions', [RoleController::class, 'permissions'])->middleware('staff.permission:role.view');

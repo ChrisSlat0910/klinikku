@@ -13,22 +13,33 @@
 - Apply the existing seeded permission names to every staff operation. Resolve explicit user overrides before role permissions and deny missing permissions or inactive staff accounts.
 - Keep the normal health payload on success. Return HTTP 503 and per-service readiness when MySQL or Redis is unavailable.
 - Limit the public referral response to verification and routing information. Remove patient names from display polling and queue broadcast snapshots.
-- Keep tenant-owned custom roles, delegation rules, patient identity verification, consent lifecycle, and tenant-owned relations as separate work. A route permission alone does not establish object ownership.
+- Use clinic-owned custom roles and keep the global presets immutable. Migrate a legacy custom role only when its staff assignments identify a single clinic. Unassigned and ambiguous legacy roles require manual review before being reissued. The existing database-wide role-name uniqueness remains in force.
+- Require the owner role for role delegation and custom role changes in addition to the corresponding permission. Profile updates cannot change roles. Preserve direct per-user deny precedence.
 
 ## Scheduling, billing, and the patient directory
 
 - Scope references to doctors, patients, records, and queue items in staff request validation to the active clinic. A two-clinic regression covers the registration boundary. Additional relationship consistency checks are still needed.
 - Serialize appointment creation on the doctor row. Compare complete time intervals after normalizing the requested start to UTC. Adjacent appointments remain valid, and the overlap search uses the existing 120-minute maximum.
-- Serialize walk-in and online queue allocation on the doctor row and use a single captured date for numbering and positions. Transfer and completion concurrency still need separate coverage.
+- Serialize queue allocation, call, completion, and transfers on the clinic row. Generate new queue numbers across the clinic for each date, preserve identifiers during transfers, and recheck transitions after locking.
 - Create invoices only during the payment flow. Return 404 when no invoice exists yet, prefer an existing paid invoice, and preserve existing invoice identifiers. New invoice identifiers use the dated prefix with a ULID.
 - Lock the invoice before processing payment and reject discounts that exceed the subtotal. Continue generating receipts after committing payment.
 - Give reception clinic-scoped patient list, lookup, details, and creation endpoints under the existing queue registration permission. Expose only directory fields. Patient-controlled consent remains separate from reception permissions.
 - Require the authenticated patient account to own the patient ID when granting or revoking consent. Consult the grant for cross-clinic records in both list and detail reads.
 - Block public self-service attachment to pre-existing patient records until verified linking is implemented. Accept an optional clinic ID at NIK login, and reject ambiguous account matches. Disable Google login until tokens can be verified by a trusted verifier.
+- Derive online queue clinic context from the authenticated patient account and verify token type directly. Staff tokens continue to use the walk-in route.
+- Clear the clinic binding after each request. Appointment reminder jobs load their own clinic context from the persisted appointment ID.
+- Invalidate public queue state after mutations, rebuild the broadcast snapshot, and count waiting entries from the same queue date. Use an exclusive next-day boundary for report exports.
 
-## Remaining implementation sequence
+## Notification delivery and CI
 
-1. Enforce the seeded permission matrix and tenant ownership at server boundaries. Correct patient identity, medical-record consent, and disclosure on public endpoints.
-2. Make invoice, queue, and appointment writes safe under retries and concurrent requests. Exercise those scenarios against MySQL.
-3. Implement the patient endpoints required by reception and align the documented contract with the Laravel routes.
-4. Exercise a complete visit against MySQL and Redis in CI. Verify health checks and notification recovery without calling live external providers.
+- Persist an event key per clinic, recipient, notification type, and business event. Send provider requests from a unique Laravel queue job and retry transient failures with backoff. Use the standard Laravel failed-job workflow for manual retry.
+- Store provider failures without logging the phone number, message, or provider response. Delivery is at least once if the provider receives a request whose response is lost.
+- Add a MySQL migration step and a Redis-backed readiness probe to backend CI, alongside the isolated SQLite regression tests.
+- Exercise authenticated reception, queue tracking, payment, and receipt creation in a separate MySQL CI smoke test with external notifications faked.
+- Restrict AI inputs to typed operational metrics and appointment date/time. Reject patient names and disable history-based prefill until there is a reviewed clinical data exchange design.
+
+## Verification and follow-up
+
+- Exercise parallel callers against MySQL in addition to the regression tests and the reception-to-payment smoke test.
+- Add trusted identity verification and assisted linking before re-enabling Google login or attaching an account to an existing patient record.
+- Align the legacy DOCX endpoint examples with the live router as integrations are implemented. The active reception endpoints are `GET /api/v1/patients`, `GET /api/v1/patients/lookup?nik=…`, `GET /api/v1/patients/{id}`, and `POST /api/v1/patients`. Patients manage their own grant through `PATCH /api/v1/patients/{id}/consent`.

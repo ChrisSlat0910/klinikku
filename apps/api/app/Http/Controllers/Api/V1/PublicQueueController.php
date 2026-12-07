@@ -32,6 +32,7 @@ class PublicQueueController extends BaseController
             $waitingAhead = QueueItem::withoutGlobalScope('clinic')
                 ->where('clinic_id', $queueItem->clinic_id)
                 ->where('doctor_id', $queueItem->doctor_id)
+                ->whereDate('queue_date', $queueItem->queue_date)
                 ->where('status', 'waiting')
                 ->where('position', '<', $queueItem->position)
                 ->count();

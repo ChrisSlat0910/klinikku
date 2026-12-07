@@ -11,6 +11,7 @@ class WaNotification extends Model
     use HasClinicScope;
 
     protected $fillable = [
+        'event_key',
         'clinic_id',
         'phone',
         'type',

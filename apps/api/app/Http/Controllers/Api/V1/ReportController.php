@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Models\Invoice;
 use App\Models\QueueItem;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -80,12 +81,20 @@ class ReportController extends BaseController
     public function export(Request $request): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
-        $startDate = $request->get('start_date', now()->startOfMonth()->toDateString());
-        $endDate = $request->get('end_date', now()->toDateString());
+        $validated = validator([
+            'start_date' => $request->query('start_date', now()->startOfMonth()->toDateString()),
+            'end_date' => $request->query('end_date', now()->toDateString()),
+        ], [
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        ])->validate();
+        $startDate = $validated['start_date'];
+        $endDate = $validated['end_date'];
 
         $invoices = Invoice::where('clinic_id', $clinicId)
             ->where('status', 'paid')
-            ->whereBetween('paid_at', [$startDate, $endDate])
+            ->where('paid_at', '>=', $startDate)
+            ->where('paid_at', '<', CarbonImmutable::parse($endDate)->addDay()->startOfDay())
             ->with(['patient', 'items'])
             ->get();
 

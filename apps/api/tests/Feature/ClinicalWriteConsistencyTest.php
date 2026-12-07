@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Requests\Queue\RegisterQueueRequest;
+use App\Jobs\SendWaNotification;
 use App\Models\Drug;
 use App\Models\DrugStockMovement;
 use App\Models\Invoice;
@@ -19,10 +20,13 @@ use App\Services\NotificationService;
 use App\Services\PermissionService;
 use App\Services\PharmacyService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Validator;
 use Laravel\Sanctum\Sanctum;
 use RuntimeException;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class ClinicalWriteConsistencyTest extends TestCase
@@ -37,8 +41,14 @@ class ClinicalWriteConsistencyTest extends TestCase
         $tables = ['clinics', 'patients', 'users', 'queue_items', 'medical_records',
             'prescriptions', 'prescription_items', 'lab_orders', 'lab_results',
             'drugs', 'drug_stock_movements', 'invoices', 'invoice_items', 'appointments', 'patient_accounts',
-            'patient_consents'];
+            'patient_consents', 'wa_notifications'];
         foreach (glob(database_path('migrations/*.php')) as $file) {
+            if (str_ends_with($file, '_create_permission_tables.php')
+                || str_ends_with($file, '_add_granted_to_model_has_permissions_table.php')
+                || str_ends_with($file, '_add_clinic_to_roles_table.php')
+                || str_ends_with($file, '_add_event_key_to_wa_notifications_table.php')) {
+                (require $file)->up();
+            }
             foreach ($tables as $table) {
                 if (str_ends_with($file, "_create_{$table}_table.php")) {
                     (require $file)->up();
@@ -59,6 +69,50 @@ class ClinicalWriteConsistencyTest extends TestCase
             'id' => 1, 'clinic_id' => 1, 'queue_item_id' => 1, 'patient_id' => 1, 'doctor_id' => $this->staff->id,
             'subjective' => 'fixture', 'objective' => 'fixture', 'assessment' => 'fixture', 'plan' => 'fixture',
         ]);
+    }
+
+    public function test_whatsapp_recovers_after_a_provider_error_and_deduplicates_each_business_event(): void
+    {
+        Queue::fake();
+        Http::preventStrayRequests();
+        Http::fake(['https://wa.example.test/send' => Http::sequence()->pushStatus(503)->push(['status' => true])]);
+        config(['services.fonnte.token' => 'fixture', 'services.fonnte.url' => 'https://wa.example.test']);
+
+        $service = app(NotificationService::class);
+        $service->sendWa(1, '0000', 'appointment_confirmed', 'Fixture message', '100');
+        $service->sendWa(1, '0000', 'appointment_confirmed', 'Fixture message', '100');
+        $service->sendWa(1, '0000', 'appointment_confirmed', 'Fixture message', '101');
+        $this->assertDatabaseCount('wa_notifications', 2);
+        Http::assertNothingSent();
+        Queue::assertPushed(SendWaNotification::class);
+
+        $job = new SendWaNotification((int) DB::table('wa_notifications')->min('id'));
+        try {
+            $job->handle();
+            $this->fail('Expected the first delivery to fail.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('WhatsApp provider rejected delivery.', $exception->getMessage());
+        }
+
+        $job->handle();
+        $job->handle();
+        Http::assertSentCount(2);
+        $this->assertDatabaseHas('wa_notifications', ['id' => $job->notificationId, 'status' => 'sent', 'attempts' => 2]);
+    }
+
+    public function test_custom_role_permissions_apply_only_in_the_owning_clinic(): void
+    {
+        DB::table('clinics')->insert(['id' => 2, 'name' => 'Second Clinic', 'slug' => 'second', 'clinic_type' => 'klinik_pratama']);
+        $foreignStaff = User::forceCreate(['clinic_id' => 2, 'name' => 'Second Staff', 'email' => 'second@example.test', 'password' => 'fixture']);
+        Permission::create(['name' => 'report.view', 'guard_name' => 'web']);
+        $role = Role::create(['name' => 'Custom Reports', 'guard_name' => 'web', 'clinic_id' => 1]);
+        $role->givePermissionTo('report.view');
+        $this->staff->assignRole($role);
+        $foreignStaff->assignRole($role);
+
+        $permissions = app(PermissionService::class);
+        $this->assertTrue($permissions->userCan($this->staff, 'report.view'));
+        $this->assertFalse($permissions->userCan($foreignStaff, 'report.view'));
     }
 
     public function test_insufficient_stock_rolls_back_and_the_prescription_can_be_retried_once(): void
@@ -208,6 +262,20 @@ class ClinicalWriteConsistencyTest extends TestCase
         $this->patchJson('/api/v1/patients/1/consent', ['clinic_id' => 2, 'granted' => false])
             ->assertOk()->assertJsonPath('data.consent.granted', false);
         $this->assertDatabaseCount('patient_consents', 1);
+    }
+
+    public function test_online_queue_uses_the_authenticated_patient_instead_of_overlapping_staff_ids(): void
+    {
+        DB::table('clinics')->where('id', 1)->update(['feature_flags' => json_encode(['online_queue' => true])]);
+        $patient = PatientAccount::create(['patient_id' => 1, 'email' => 'patient@example.test', 'password' => 'fixture']);
+        $input = ['doctor_id' => $this->staff->id, 'chief_complaint' => 'Fixture'];
+        Queue::fake();
+
+        Sanctum::actingAs($this->staff);
+        $this->postJson('/api/v1/queue/online', $input)->assertForbidden();
+
+        Sanctum::actingAs($patient);
+        $this->postJson('/api/v1/queue/online', $input)->assertCreated()->assertJsonPath('data.patient_id', 1);
     }
 
     public function test_paid_invoice_is_reused_and_cannot_be_paid_again_from_stale_state(): void

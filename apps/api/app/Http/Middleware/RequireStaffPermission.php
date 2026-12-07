@@ -12,10 +12,12 @@ class RequireStaffPermission
 {
     public function __construct(private PermissionService $permissions) {}
 
-    public function handle(Request $request, Closure $next, string $permission): Response
+    public function handle(Request $request, Closure $next, string $permission, ?string $requiredRole = null): Response
     {
         $user = $request->user();
-        if ($user instanceof User && $user->status === 'active' && $this->permissions->userCan($user, $permission)) {
+        if ($user instanceof User && $user->status === 'active'
+            && ($requiredRole === null || $user->hasRole($requiredRole))
+            && $this->permissions->userCan($user, $permission)) {
             return $next($request);
         }
 

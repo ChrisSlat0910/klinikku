@@ -67,7 +67,8 @@ class LabService
                 $order->clinic_id,
                 $patient->phone,
                 'lab_result_ready',
-                $message
+                $message,
+                (string) $result->id
             );
         }
 

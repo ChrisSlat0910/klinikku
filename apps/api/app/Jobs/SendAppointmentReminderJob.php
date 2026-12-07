@@ -21,7 +21,7 @@ class SendAppointmentReminderJob implements ShouldQueue
 
     public function handle(NotificationService $notificationService): void
     {
-        $appointment = Appointment::with(['patient', 'doctor'])->find($this->appointmentId);
+        $appointment = Appointment::withoutClinicScope()->with(['patient', 'doctor'])->find($this->appointmentId);
 
         if ($appointment === null || $appointment->status !== 'confirmed') {
             return;
@@ -44,7 +44,8 @@ class SendAppointmentReminderJob implements ShouldQueue
             $appointment->clinic_id,
             $patient->phone,
             'appointment_reminder',
-            $message
+            $message,
+            (string) $appointment->id
         );
     }
 }

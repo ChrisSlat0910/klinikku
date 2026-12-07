@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Requests\Role\AssignRoleRequest;
 use App\Http\Requests\Role\CreateRoleRequest;
 use App\Models\User;
+use App\Services\ClinicRoles;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
@@ -14,7 +15,7 @@ class RoleController extends BaseController
 {
     public function index(): JsonResponse
     {
-        $roles = Role::with('permissions')->get();
+        $roles = ClinicRoles::visibleTo((int) app('clinic_id'))->with('permissions')->get();
 
         return $this->success($roles);
     }
@@ -37,7 +38,7 @@ class RoleController extends BaseController
         }
 
         $role = DB::transaction(function () use ($validated): Role {
-            $role = Role::create(['name' => $validated['name'], 'guard_name' => 'web']);
+            $role = Role::create(['name' => $validated['name'], 'guard_name' => 'web', 'clinic_id' => (int) app('clinic_id')]);
             $role->syncPermissions($validated['permissions']);
 
             return $role;
@@ -48,7 +49,7 @@ class RoleController extends BaseController
 
     public function update(CreateRoleRequest $request, int $id): JsonResponse
     {
-        $role = Role::find($id);
+        $role = Role::where('clinic_id', app('clinic_id'))->find($id);
 
         if (! $role instanceof Role) {
             return $this->notFound('Role not found.');
@@ -61,15 +62,10 @@ class RoleController extends BaseController
 
     public function destroy(int $id): JsonResponse
     {
-        $role = Role::find($id);
+        $role = Role::where('clinic_id', app('clinic_id'))->find($id);
 
         if (! $role instanceof Role) {
             return $this->notFound('Role not found.');
-        }
-
-        $systemRoles = ['owner', 'dokter', 'dokter_pj', 'perawat', 'apoteker', 'kasir', 'analis', 'admin'];
-        if (in_array($role->name, $systemRoles)) {
-            return $this->error('CANNOT_DELETE_SYSTEM_ROLE', 'System roles cannot be deleted.', 403);
         }
 
         $role->delete();
@@ -88,6 +84,9 @@ class RoleController extends BaseController
         }
 
         $validated = $request->validated();
+        if ($user->hasRole('owner') && ! in_array('owner', $validated['roles'], true)) {
+            return $this->forbidden('An owner must retain the owner role.');
+        }
 
         DB::transaction(function () use ($user, $validated): void {
             $user->syncRoles($validated['roles']);

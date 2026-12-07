@@ -105,7 +105,8 @@ class AppointmentService
                 $clinicId,
                 $patient->phone,
                 'appointment_confirmed',
-                $message
+                $message,
+                (string) $appointment->id
             );
         }
 

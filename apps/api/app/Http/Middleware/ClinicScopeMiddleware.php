@@ -2,10 +2,12 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\PatientAccount;
 use App\Models\QueueItem;
 use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 class ClinicScopeMiddleware
@@ -28,15 +30,23 @@ class ClinicScopeMiddleware
 
         app()->instance('clinic_id', $clinicId);
 
-        return $next($request);
+        try {
+            return $next($request);
+        } finally {
+            app()->forgetInstance('clinic_id');
+        }
     }
 
     private function resolveClinicId(Request $request): ?int
     {
         // 1. From authenticated user (web staff / mobile staff)
-        $user = $request->user();
+        $user = Auth::guard('sanctum')->user();
         if ($user instanceof User) {
             return (int) $user->clinic_id;
+        }
+
+        if ($user instanceof PatientAccount) {
+            return $user->patient?->clinic_id;
         }
 
         // 2. From route parameter (public routes)
