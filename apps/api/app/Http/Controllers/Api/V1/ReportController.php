@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Models\Invoice;
 use App\Models\QueueItem;
+use App\Services\ClinicCalendar;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,10 +12,14 @@ use Illuminate\Support\Facades\DB;
 
 class ReportController extends BaseController
 {
+    public function __construct(private ClinicCalendar $calendar) {}
+
     public function daily(Request $request): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
-        $date = $request->get('date', now()->toDateString());
+        $date = $request->validate(['date' => ['sometimes', 'date_format:Y-m-d']])['date']
+            ?? $this->calendar->today($clinicId)->toDateString();
+        $day = CarbonImmutable::parse($date, $this->calendar->timezone($clinicId))->startOfDay();
 
         $totalPatients = QueueItem::where('clinic_id', $clinicId)
             ->whereDate('queue_date', $date)
@@ -27,7 +32,8 @@ class ReportController extends BaseController
 
         $revenue = Invoice::where('clinic_id', $clinicId)
             ->where('status', 'paid')
-            ->whereDate('paid_at', $date)
+            ->where('paid_at', '>=', $day->utc())
+            ->where('paid_at', '<', $day->addDay()->utc())
             ->sum('total');
 
         $byDoctor = QueueItem::where('clinic_id', $clinicId)
@@ -81,20 +87,22 @@ class ReportController extends BaseController
     public function export(Request $request): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
+        $today = $this->calendar->today($clinicId);
         $validated = validator([
-            'start_date' => $request->query('start_date', now()->startOfMonth()->toDateString()),
-            'end_date' => $request->query('end_date', now()->toDateString()),
+            'start_date' => $request->query('start_date', $today->startOfMonth()->toDateString()),
+            'end_date' => $request->query('end_date', $today->toDateString()),
         ], [
             'start_date' => ['required', 'date_format:Y-m-d'],
             'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
         ])->validate();
         $startDate = $validated['start_date'];
         $endDate = $validated['end_date'];
+        $zone = $today->timezone;
 
         $invoices = Invoice::where('clinic_id', $clinicId)
             ->where('status', 'paid')
-            ->where('paid_at', '>=', $startDate)
-            ->where('paid_at', '<', CarbonImmutable::parse($endDate)->addDay()->startOfDay())
+            ->where('paid_at', '>=', CarbonImmutable::parse($startDate, $zone)->startOfDay()->utc())
+            ->where('paid_at', '<', CarbonImmutable::parse($endDate, $zone)->addDay()->startOfDay()->utc())
             ->with(['patient', 'items'])
             ->get();
 

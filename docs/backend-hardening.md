@@ -20,6 +20,7 @@
 
 - Scope references to doctors, patients, records, and queue items in staff request validation to the active clinic. A two-clinic regression covers the registration boundary. Additional relationship consistency checks are still needed.
 - Serialize appointment creation on the doctor row. Compare complete time intervals after normalizing the requested start to UTC. Adjacent appointments remain valid, and the overlap search uses the existing 120-minute maximum.
+- Use each clinic's IANA timezone for business days, display, reporting boundaries, and appointment messages. Existing clinics default to Asia/Jakarta. Derive appointment slots from configured doctor shifts and retain 08:00–17:00 as the fallback until a doctor has active shifts.
 - Serialize queue allocation, call, completion, and transfers on the clinic row. Generate new queue numbers across the clinic for each date, preserve identifiers during transfers, and recheck transitions after locking.
 - Create invoices only during the payment flow. Return 404 when no invoice exists yet, prefer an existing paid invoice, and preserve existing invoice identifiers. New invoice identifiers use the dated prefix with a ULID.
 - Lock the invoice before processing payment and reject discounts that exceed the subtotal. Continue generating receipts after committing payment.
@@ -33,6 +34,7 @@
 ## Notification delivery and CI
 
 - Persist an event key per clinic, recipient, notification type, and business event. Send provider requests from a unique Laravel queue job and retry transient failures with backoff. Use the standard Laravel failed-job workflow for manual retry.
+- Run the Laravel scheduler and queue worker in deployment. The recovery command re-enqueues aged pending events if dispatch was interrupted. It does not automatically retry terminal failures.
 - Store provider failures without logging the phone number, message, or provider response. Delivery is at least once if the provider receives a request whose response is lost.
 - Add a MySQL migration step and a Redis-backed readiness probe to backend CI, alongside the isolated SQLite regression tests.
 - Exercise authenticated reception, queue tracking, payment, and receipt creation in a separate MySQL CI smoke test with external notifications faked.
@@ -40,6 +42,6 @@
 
 ## Verification and follow-up
 
-- Exercise parallel callers against MySQL in addition to the regression tests and the reception-to-payment smoke test.
+- Run parallel queue allocations in separate worker processes against MySQL. Extend coverage to parallel appointment booking, payments, and dispensing before production rollout.
 - Add trusted identity verification and assisted linking before re-enabling Google login or attaching an account to an existing patient record.
 - Align the legacy DOCX endpoint examples with the live router as integrations are implemented. The active reception endpoints are `GET /api/v1/patients`, `GET /api/v1/patients/lookup?nik=…`, `GET /api/v1/patients/{id}`, and `POST /api/v1/patients`. Patients manage their own grant through `PATCH /api/v1/patients/{id}/consent`.

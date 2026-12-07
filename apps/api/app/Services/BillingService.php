@@ -13,6 +13,8 @@ use Illuminate\Support\Str;
 
 class BillingService
 {
+    public function __construct(private ClinicCalendar $calendar) {}
+
     public function getOrCreateInvoice(QueueItem $queueItem): Invoice
     {
         return DB::transaction(function () use ($queueItem): Invoice {
@@ -26,7 +28,7 @@ class BillingService
                 'clinic_id' => $queueItem->clinic_id,
                 'queue_item_id' => $queueItem->id,
                 'patient_id' => $queueItem->patient_id,
-                'invoice_number' => 'INV-'.now()->format('Ymd').'-'.Str::ulid(),
+                'invoice_number' => 'INV-'.$this->calendar->today($queueItem->clinic_id)->format('Ymd').'-'.Str::ulid(),
                 'subtotal' => 0,
                 'discount' => 0,
                 'total' => 0,

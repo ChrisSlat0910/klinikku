@@ -4,6 +4,9 @@ namespace App\Services;
 
 use App\Jobs\SendWaNotification;
 use App\Models\WaNotification;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class NotificationService
 {
@@ -19,7 +22,13 @@ class NotificationService
         ]);
 
         if ($notification->status !== 'sent') {
-            SendWaNotification::dispatch($notification->id)->afterCommit();
+            DB::afterCommit(function () use ($notification): void {
+                try {
+                    SendWaNotification::dispatch($notification->id);
+                } catch (Throwable) {
+                    Log::warning('WhatsApp delivery could not be enqueued.', ['notification_id' => $notification->id]);
+                }
+            });
         }
 
         return true;

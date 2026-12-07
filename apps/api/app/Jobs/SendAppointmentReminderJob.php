@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\Appointment;
+use App\Services\ClinicCalendar;
 use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
@@ -19,7 +20,7 @@ class SendAppointmentReminderJob implements ShouldQueue
 
     public function __construct(private readonly int $appointmentId) {}
 
-    public function handle(NotificationService $notificationService): void
+    public function handle(NotificationService $notificationService, ClinicCalendar $calendar): void
     {
         $appointment = Appointment::withoutClinicScope()->with(['patient', 'doctor'])->find($this->appointmentId);
 
@@ -34,7 +35,7 @@ class SendAppointmentReminderJob implements ShouldQueue
             return;
         }
 
-        $scheduledAt = Carbon::parse($appointment->scheduled_at);
+        $scheduledAt = Carbon::parse($appointment->scheduled_at)->setTimezone($calendar->timezone($appointment->clinic_id));
         $message = "Pengingat Janji Temu!\n"
             ."Halo {$patient->name}, besok Anda memiliki janji temu dengan {$doctor->name}.\n"
             ."Waktu: {$scheduledAt->format('d M Y H:i')}\n"

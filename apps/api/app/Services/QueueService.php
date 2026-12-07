@@ -17,7 +17,8 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 class QueueService
 {
     public function __construct(
-        private NotificationService $notificationService
+        private NotificationService $notificationService,
+        private ClinicCalendar $calendar,
     ) {}
 
     /**
@@ -74,7 +75,7 @@ class QueueService
         return DB::transaction(function () use ($clinicId, $doctorId, $attributes): QueueItem {
             Clinic::query()->lockForUpdate()->findOrFail($clinicId);
             User::where('clinic_id', $clinicId)->findOrFail($doctorId);
-            $date = now()->toDateString();
+            $date = $this->calendar->today($clinicId)->toDateString();
 
             return QueueItem::create([
                 ...$attributes,
@@ -238,7 +239,7 @@ class QueueService
         return Cache::remember($cacheKey, 30, function () use ($clinicId, $doctorId): array {
             $items = QueueItem::where('clinic_id', $clinicId)
                 ->where('doctor_id', $doctorId)
-                ->whereDate('queue_date', now()->toDateString())
+                ->whereDate('queue_date', $this->calendar->today($clinicId)->toDateString())
                 ->whereIn('status', ['waiting', 'called', 'in_progress'])
                 ->orderBy('position')
                 ->get(['id', 'queue_number', 'status', 'position'])

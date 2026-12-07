@@ -7,19 +7,20 @@ use App\Models\Invoice;
 use App\Models\QueueItem;
 use App\Models\User;
 use App\Services\BillingService;
+use App\Services\ClinicCalendar;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class BillingController extends BaseController
 {
-    public function __construct(private BillingService $billingService) {}
+    public function __construct(private BillingService $billingService, private ClinicCalendar $calendar) {}
 
     public function pending(Request $request): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
 
         $queueItems = QueueItem::where('clinic_id', $clinicId)
-            ->whereDate('queue_date', now()->toDateString())
+            ->whereDate('queue_date', $this->calendar->today($clinicId)->toDateString())
             ->whereIn('status', ['done'])
             ->whereDoesntHave('invoice', function ($q): void {
                 $q->where('status', 'paid');

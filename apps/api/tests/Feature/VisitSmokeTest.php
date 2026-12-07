@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Clinic;
 use App\Models\User;
+use App\Services\QueueService;
 use Database\Seeders\PermissionSeeder;
+use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -56,5 +58,20 @@ class VisitSmokeTest extends TestCase
         $this->assertIsString($path);
         $this->assertFileExists(storage_path('app/public/'.$path));
         $this->getJson("/api/v1/billing/{$id}")->assertOk()->assertJsonPath('data.id', $invoice->json('data.id'));
+
+        $clinicId = $clinic->id;
+        $doctorId = $user->id;
+        $register = static function () use ($clinicId, $doctorId): array {
+            app()->instance('clinic_id', $clinicId);
+            Queue::fake();
+            $item = app(QueueService::class)->registerWalkIn($clinicId, $doctorId, [
+                'patient_name' => 'Concurrent Visitor', 'patient_phone' => '0000', 'chief_complaint' => 'Fixture',
+            ]);
+
+            return [$item->queue_number, $item->position];
+        };
+        [$first, $second] = Concurrency::driver('process')->run([$register, $register]);
+        $this->assertNotSame($first[0], $second[0]);
+        $this->assertNotSame($first[1], $second[1]);
     }
 }

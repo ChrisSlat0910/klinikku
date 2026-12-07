@@ -41,12 +41,13 @@ class ClinicalWriteConsistencyTest extends TestCase
         $tables = ['clinics', 'patients', 'users', 'queue_items', 'medical_records',
             'prescriptions', 'prescription_items', 'lab_orders', 'lab_results',
             'drugs', 'drug_stock_movements', 'invoices', 'invoice_items', 'appointments', 'patient_accounts',
-            'patient_consents', 'wa_notifications'];
+            'patient_consents', 'wa_notifications', 'staff_schedules'];
         foreach (glob(database_path('migrations/*.php')) as $file) {
             if (str_ends_with($file, '_create_permission_tables.php')
                 || str_ends_with($file, '_add_granted_to_model_has_permissions_table.php')
                 || str_ends_with($file, '_add_clinic_to_roles_table.php')
-                || str_ends_with($file, '_add_event_key_to_wa_notifications_table.php')) {
+                || str_ends_with($file, '_add_event_key_to_wa_notifications_table.php')
+                || str_ends_with($file, '_add_timezone_to_clinics_table.php')) {
                 (require $file)->up();
             }
             foreach ($tables as $table) {
@@ -98,6 +99,12 @@ class ClinicalWriteConsistencyTest extends TestCase
         $job->handle();
         Http::assertSentCount(2);
         $this->assertDatabaseHas('wa_notifications', ['id' => $job->notificationId, 'status' => 'sent', 'attempts' => 2]);
+
+        $pendingId = DB::table('wa_notifications')->where('status', 'pending')->value('id');
+        DB::table('wa_notifications')->where('id', $pendingId)->update(['updated_at' => now()->subMinutes(6)]);
+        Queue::fake();
+        $this->artisan('notifications:recover-pending')->assertSuccessful();
+        Queue::assertPushed(SendWaNotification::class, fn (SendWaNotification $notification) => $notification->notificationId === $pendingId);
     }
 
     public function test_custom_role_permissions_apply_only_in_the_owning_clinic(): void
@@ -234,6 +241,21 @@ class ClinicalWriteConsistencyTest extends TestCase
 
         $service->book(1, $slot + ['scheduled_at' => '2030-01-01T03:30:00Z']);
         $this->assertDatabaseCount('appointments', 2);
+    }
+
+    public function test_appointment_slots_use_the_clinic_timezone_and_doctor_shift(): void
+    {
+        DB::table('clinics')->where('id', 1)->update(['timezone' => 'Asia/Makassar']);
+        DB::table('staff_schedules')->insert([
+            'clinic_id' => 1, 'user_id' => $this->staff->id, 'day_of_week' => 'tue',
+            'start_time' => '10:00:00', 'end_time' => '10:30:00',
+        ]);
+        $service = app(AppointmentService::class);
+        $slots = $service->getAvailableSlots(1, $this->staff->id, '2030-01-01');
+
+        $this->assertSame(['10:00', '10:15'], array_column($slots, 'time'));
+        $this->assertSame('2030-01-01T02:00:00.000000Z', $slots[0]['datetime']);
+        $this->assertSame([], $service->getAvailableSlots(1, $this->staff->id, '2030-01-02'));
     }
 
     public function test_public_registration_does_not_link_an_existing_patient_record(): void

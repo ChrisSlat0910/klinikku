@@ -10,6 +10,7 @@ use App\Models\Patient;
 use App\Models\PatientAccount;
 use App\Models\QueueItem;
 use App\Models\User;
+use App\Services\ClinicCalendar;
 use App\Services\QueueService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,14 +18,16 @@ use Illuminate\Support\Facades\Auth;
 
 class QueueController extends BaseController
 {
-    public function __construct(private QueueService $queueService) {}
+    public function __construct(private QueueService $queueService, private ClinicCalendar $calendar) {}
 
     public function index(Request $request): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
+        $date = $request->validate(['date' => ['sometimes', 'date_format:Y-m-d']])['date']
+            ?? $this->calendar->today($clinicId)->toDateString();
 
         $query = QueueItem::where('clinic_id', $clinicId)
-            ->whereDate('queue_date', $request->get('date', now()->toDateString()));
+            ->whereDate('queue_date', $date);
 
         if ($request->has('doctor_id')) {
             $query->where('doctor_id', $request->doctor_id);
