@@ -8,10 +8,12 @@ use App\Http\Controllers\Api\V1\DisplayController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\Icd10Controller;
 use App\Http\Controllers\Api\V1\LabController;
+use App\Http\Controllers\Api\V1\PatientAccountClaimController;
 use App\Http\Controllers\Api\V1\PatientAuthController;
 use App\Http\Controllers\Api\V1\PatientConsentController;
 use App\Http\Controllers\Api\V1\PatientController;
 use App\Http\Controllers\Api\V1\PharmacyController;
+use App\Http\Controllers\Api\V1\PrescriptionController;
 use App\Http\Controllers\Api\V1\PublicQueueController;
 use App\Http\Controllers\Api\V1\PublicRujukanController;
 use App\Http\Controllers\Api\V1\QueueController;
@@ -36,9 +38,12 @@ Route::prefix('v1/auth')->middleware('api')->group(function (): void {
 
 // Patient auth
 Route::prefix('v1/auth/patient')->middleware('api')->group(function (): void {
+    Route::post('/claim', [PatientAccountClaimController::class, 'redeem'])->middleware('throttle:5,1');
     Route::post('/register', [PatientAuthController::class, 'register'])->middleware('throttle:5,1');
     Route::post('/login', [PatientAuthController::class, 'login'])->middleware('throttle:5,1');
     Route::post('/google', [PatientAuthController::class, 'google'])->middleware('throttle:5,1');
+    Route::post('/google/link', [PatientAuthController::class, 'linkGoogle'])
+        ->middleware(['auth:sanctum', 'throttle:5,1']);
 });
 
 Route::patch('/v1/patients/{id}/consent', PatientConsentController::class)
@@ -51,6 +56,8 @@ Route::post('/v1/queue/online', [QueueController::class, 'online'])
 // Protected v1 routes
 Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(function (): void {
     Route::prefix('patients')->middleware('staff.permission:queue.register')->group(function (): void {
+        Route::post('/{id}/account-claims', [PatientAccountClaimController::class, 'issue'])
+            ->whereNumber('id')->middleware('throttle:10,1');
         Route::get('/', [PatientController::class, 'index']);
         Route::get('/lookup', [PatientController::class, 'lookup']);
         Route::get('/{id}', [PatientController::class, 'show'])->whereNumber('id');
@@ -69,6 +76,10 @@ Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(functi
 
     // RME
     Route::prefix('rme')->group(function (): void {
+        Route::get('/prescription-drugs', [PrescriptionController::class, 'catalog'])
+            ->middleware('staff.permission:prescription.create');
+        Route::post('/{id}/prescriptions', [PrescriptionController::class, 'store'])
+            ->whereNumber('id')->middleware('staff.permission:prescription.create');
         Route::post('/', [RmeController::class, 'store'])->middleware('staff.permission:rme.create');
         Route::get('/patient/{patientId}', [RmeController::class, 'index'])->middleware('staff.permission:rme.view');
         Route::get('/{id}', [RmeController::class, 'show'])->middleware('staff.permission:rme.view');

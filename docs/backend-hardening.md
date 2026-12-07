@@ -42,8 +42,17 @@
 
 ## Verification and follow-up
 
-- Run the clinical visit in CI with separate reception, doctor, pharmacy, and cashier accounts. Create the prescription as a fixture because prescription authoring has no API route.
+- Run the clinical visit in CI with separate reception, doctor, pharmacy, and cashier accounts. Create the prescription through the same API used by doctors.
 - Run queue allocation, appointment booking, payment, and dispensing in separate worker processes against MySQL. Assert persisted outcomes and the expected conflict for the second booking, payment, and dispensing attempt.
 - Reject billing for an unlinked guest visit with HTTP 422 before attempting to insert an invoice. The invoice schema requires a patient record.
-- Add trusted identity verification and assisted linking before re-enabling Google login or attaching an account to an existing patient record.
+- Verify Google Sign-In and assisted account linking in staging before accepting real patient data. Keep Google disabled when `GOOGLE_CLIENT_ID` is empty.
 - Align the legacy DOCX endpoint examples with the live router as integrations are implemented. The active reception endpoints are `GET /api/v1/patients`, `GET /api/v1/patients/lookup?nik=…`, `GET /api/v1/patients/{id}`, and `POST /api/v1/patients`. Patients manage their own grant through `PATCH /api/v1/patients/{id}/consent`.
+
+## Prescription authoring and patient identity
+
+- Allow `POST /api/v1/rme/{id}/prescriptions` for staff with `prescription.create` using active, clinic-owned drug IDs. Store item names from the drug catalog at issuance, and leave inventory changes to dispensing.
+- Expose a paginated, clinic-scoped drug catalog at `GET /api/v1/rme/prescription-drugs` under the same prescribing permission.
+- Require the clinic to confirm identity in person before issuing a claim through `POST /api/v1/patients/{id}/account-claims`. Staff attest through `identity_verified`. Give the code to the verified patient privately. It expires after 15 minutes, is stored as a hash, and can be redeemed once through `POST /api/v1/auth/patient/claim`.
+- Require an authenticated patient account and its password for `POST /api/v1/auth/patient/google/link`. Verify the Google ID token with the official client library and bind only its stable subject. Do not link by matching an email or reuse any historical token hashes.
+- Require an exact issuer and audience and an unexpired integer expiry even when the verification library treats a claim as optional. Test the actual signature verifier with local RSA keys and a JWKS fixture.
+- For deployment and live verification, follow [Backend staging](backend-staging.md).

@@ -8,12 +8,19 @@ use App\Http\Requests\Auth\PatientRegisterRequest;
 use App\Models\Clinic;
 use App\Models\Patient;
 use App\Models\PatientAccount;
+use App\Services\GoogleIdentity;
+use GuzzleHttp\Exception\GuzzleException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
 class PatientAuthController extends BaseController
 {
+    public function __construct(private GoogleIdentity $googleIdentity) {}
+
     public function register(PatientRegisterRequest $request): JsonResponse
     {
         return DB::transaction(fn (): JsonResponse => $this->registerInClinic($request), 3);
@@ -87,6 +94,76 @@ class PatientAuthController extends BaseController
     }
 
     public function google(GoogleLoginRequest $request): JsonResponse
+    {
+        if (! $this->googleIdentity->configured()) {
+            return $this->googleUnavailable();
+        }
+
+        try {
+            $subject = $this->googleIdentity->subject($request->validated('id_token'));
+        } catch (GuzzleException) {
+            return $this->googleUnavailable();
+        }
+
+        $account = $subject === null ? null : PatientAccount::where('google_subject', $subject)
+            ->whereHas('patient', fn ($query) => $query->where('clinic_id', $request->validated('clinic_id')))
+            ->with('patient')->first();
+        $patient = $account?->patient;
+        if ($account === null || ! $patient instanceof Patient) {
+            return $this->error('GOOGLE_SIGN_IN_DENIED', 'Google sign-in could not be completed.', 401);
+        }
+
+        return $this->success([
+            'token' => $account->createToken('mobile')->plainTextToken,
+            'patient' => $this->formatPatient($patient),
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function linkGoogle(Request $request): JsonResponse
+    {
+        $account = Auth::guard('sanctum')->user();
+        if (! $account instanceof PatientAccount) {
+            return $this->forbidden();
+        }
+        if (! $this->googleIdentity->configured()) {
+            return $this->googleUnavailable();
+        }
+
+        $data = $request->validate([
+            'id_token' => ['required', 'string', 'max:8192'],
+            'password' => ['required', 'string', 'max:255'],
+        ]);
+        if (! Hash::check($data['password'], $account->password ?? '')) {
+            return $this->error('INVALID_CREDENTIALS', 'Password is incorrect.', 401);
+        }
+
+        try {
+            $subject = $this->googleIdentity->subject($data['id_token']);
+        } catch (GuzzleException) {
+            return $this->googleUnavailable();
+        }
+        if ($subject === null) {
+            return $this->error('GOOGLE_SIGN_IN_DENIED', 'Google sign-in could not be completed.', 401);
+        }
+
+        try {
+            $updated = PatientAccount::whereKey($account->id)
+                ->where('password', $account->password)
+                ->where(fn ($query) => $query->whereNull('google_subject')->orWhere('google_subject', $subject))
+                ->update(['google_subject' => $subject]);
+        } catch (UniqueConstraintViolationException) {
+            $updated = 0;
+        }
+
+        $alreadyLinked = $updated === 0 && PatientAccount::whereKey($account->id)
+            ->where('password', $account->password)->where('google_subject', $subject)->exists();
+
+        return $updated === 0 && ! $alreadyLinked
+            ? $this->error('GOOGLE_LINK_CONFLICT', 'The Google account could not be linked.', 409)
+            : $this->success(['linked' => true]);
+    }
+
+    private function googleUnavailable(): JsonResponse
     {
         return $this->error('GOOGLE_LOGIN_UNAVAILABLE', 'Sign in using your NIK and password.', 503);
     }

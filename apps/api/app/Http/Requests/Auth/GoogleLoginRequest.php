@@ -15,8 +15,8 @@ class GoogleLoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'id_token' => ['required', 'string'],
-            'clinic_id' => ['required', 'exists:clinics,id'],
+            'id_token' => ['required', 'string', 'max:8192'],
+            'clinic_id' => ['required', 'integer', 'min:1'],
         ];
     }
 }
