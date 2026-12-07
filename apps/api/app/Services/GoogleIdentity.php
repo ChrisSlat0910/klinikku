@@ -7,6 +7,8 @@ use UnexpectedValueException;
 
 class GoogleIdentity
 {
+    public function __construct(private Client $client) {}
+
     public function configured(): bool
     {
         return trim((string) config('services.google.client_id')) !== '';
@@ -14,14 +16,25 @@ class GoogleIdentity
 
     public function subject(string $token): ?string
     {
-        $client = new Client(['client_id' => (string) config('services.google.client_id')]);
+        if (! $this->configured()) {
+            return null;
+        }
+
+        $audience = trim((string) config('services.google.client_id'));
+        $this->client->setClientId($audience);
         try {
-            $claims = $client->verifyIdToken($token);
+            $claims = $this->client->verifyIdToken($token);
         } catch (UnexpectedValueException) {
             return null;
         }
 
-        $subject = is_array($claims) ? ($claims['sub'] ?? null) : null;
+        if (! is_array($claims) || ($claims['aud'] ?? null) !== $audience
+            || ! in_array($claims['iss'] ?? null, ['accounts.google.com', 'https://accounts.google.com'], true)
+            || ! is_int($claims['exp'] ?? null) || $claims['exp'] <= time()) {
+            return null;
+        }
+
+        $subject = $claims['sub'] ?? null;
 
         return is_string($subject) && $subject !== '' && strlen($subject) <= 255 ? $subject : null;
     }

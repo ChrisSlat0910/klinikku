@@ -60,7 +60,7 @@ class PatientAccountClaimController extends BaseController
         try {
             return DB::transaction(function () use ($data, $hash): JsonResponse {
                 $claim = DB::table('patient_account_claims')->where('token_hash', $hash)->first();
-                $patient = $claim === null ? null : Patient::query()->lockForUpdate()->find($claim->patient_id);
+                $patient = $claim === null ? null : Patient::query()->lockForUpdate()->find((int) $claim->patient_id);
                 $claim = DB::table('patient_account_claims')->where('token_hash', $hash)->lockForUpdate()->first();
                 if ($patient === null || $claim === null || $claim->used_at !== null
                     || CarbonImmutable::parse($claim->expires_at)->lte(now()) || $patient->account()->exists()) {
