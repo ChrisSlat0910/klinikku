@@ -85,13 +85,22 @@ class VisitSmokeTest extends TestCase
         $this->assertFileExists(storage_path('app/public/'.$path));
         $this->assertContains('drug', array_column($invoice->json('data.items'), 'type'));
         $this->getJson("/api/v1/billing/{$id}")->assertOk()->assertJsonPath('data.id', $invoice->json('data.id'));
+        $guestId = QueueItem::withoutClinicScope()->create([
+            'clinic_id' => $clinic->id, 'doctor_id' => $doctor->id, 'queue_number' => 'G001',
+            'token' => 'guest-fixture', 'queue_date' => now()->toDateString(), 'position' => 0,
+            'status' => 'done', 'patient_name' => 'Guest', 'patient_phone' => '0000', 'chief_complaint' => 'Fixture',
+        ])->id;
+        $this->postJson("/api/v1/billing/{$guestId}/pay", ['payment_method' => 'tunai'])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'PATIENT_REQUIRED');
+        $this->assertDatabaseMissing('invoices', ['queue_item_id' => $guestId]);
 
         $clinicId = $clinic->id;
         $doctorId = $doctor->id;
-        $register = static function () use ($clinicId, $doctorId): array {
+        $register = static function () use ($clinicId, $doctorId, $patient): array {
             app()->instance('clinic_id', $clinicId);
             Queue::fake();
             $item = app(QueueService::class)->registerWalkIn($clinicId, $doctorId, [
+                'patient_id' => $patient,
                 'patient_name' => 'Concurrent Visitor', 'patient_phone' => '0000', 'chief_complaint' => 'Fixture',
             ]);
 
