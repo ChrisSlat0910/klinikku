@@ -9,6 +9,7 @@ class Clinic extends Model
 {
     protected $fillable = [
         'name',
+        'timezone',
         'slug',
         'clinic_type',
         'feature_flags',

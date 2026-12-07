@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Staff;
 
+use App\Services\ClinicRoles;
 use Illuminate\Foundation\Http\FormRequest;
 
 class CreateStaffRequest extends FormRequest
@@ -22,7 +23,7 @@ class CreateStaffRequest extends FormRequest
             'phone' => ['nullable', 'string', 'max:20'],
             'position' => ['nullable', 'string', 'max:255'],
             'roles' => ['required', 'array', 'min:1'],
-            'roles.*' => ['required', 'string', 'exists:roles,name'],
+            'roles.*' => ['required', 'string', ClinicRoles::assignableRule((int) app('clinic_id'))],
         ];
     }
 }

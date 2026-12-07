@@ -19,8 +19,7 @@ class UpdateStaffRequest extends FormRequest
             'phone' => ['nullable', 'string', 'max:20'],
             'position' => ['nullable', 'string', 'max:255'],
             'status' => ['sometimes', 'in:active,inactive'],
-            'roles' => ['sometimes', 'array', 'min:1'],
-            'roles.*' => ['required_with:roles', 'string', 'exists:roles,name'],
+            'roles' => ['prohibited'],
         ];
     }
 }

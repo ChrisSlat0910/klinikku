@@ -5,16 +5,20 @@ namespace App\Services;
 use App\Events\DisplayRefresh;
 use App\Events\PatientCalled;
 use App\Events\QueueUpdated;
+use App\Models\Clinic;
 use App\Models\Patient;
 use App\Models\QueueItem;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class QueueService
 {
     public function __construct(
-        private NotificationService $notificationService
+        private NotificationService $notificationService,
+        private ClinicCalendar $calendar,
     ) {}
 
     /**
@@ -22,34 +26,25 @@ class QueueService
      */
     public function registerWalkIn(int $clinicId, int $doctorId, array $data): QueueItem
     {
-        $queueNumber = $this->generateQueueNumber($clinicId, $doctorId);
-        $token = $this->generateToken();
-
-        $queueItem = QueueItem::create([
-            'clinic_id' => $clinicId,
-            'doctor_id' => $doctorId,
+        $queueItem = $this->createQueueItem($clinicId, $doctorId, [
             'patient_id' => $data['patient_id'] ?? null,
-            'queue_number' => $queueNumber,
-            'token' => $token,
-            'position' => $this->getNextPosition($clinicId, $doctorId),
-            'status' => 'waiting',
             'patient_name' => $data['patient_name'],
             'patient_phone' => $data['patient_phone'],
             'chief_complaint' => $data['chief_complaint'],
-            'queue_date' => now()->toDateString(),
         ]);
 
         // Send WA notification
         $message = "Halo {$data['patient_name']}! Antrian Anda telah terdaftar.\n"
-            ."No. Antrian: {$queueNumber}\n"
+            ."No. Antrian: {$queueItem->queue_number}\n"
             ."Posisi: {$queueItem->position}\n"
-            .'Pantau antrian: '.config('app.url')."/q/{$token}";
+            .'Pantau antrian: '.config('app.url')."/q/{$queueItem->token}";
 
         $this->notificationService->sendWa(
             $clinicId,
             $data['patient_phone'],
             'queue_registered',
-            $message
+            $message,
+            (string) $queueItem->id
         );
 
         $this->broadcastQueueUpdate($clinicId, $doctorId);
@@ -62,21 +57,11 @@ class QueueService
      */
     public function registerOnline(int $clinicId, int $doctorId, Patient $patient, array $data): QueueItem
     {
-        $queueNumber = $this->generateQueueNumber($clinicId, $doctorId);
-        $token = $this->generateToken();
-
-        $queueItem = QueueItem::create([
-            'clinic_id' => $clinicId,
-            'doctor_id' => $doctorId,
+        $queueItem = $this->createQueueItem($clinicId, $doctorId, [
             'patient_id' => $patient->id,
-            'queue_number' => $queueNumber,
-            'token' => $token,
-            'position' => $this->getNextPosition($clinicId, $doctorId),
-            'status' => 'waiting',
             'patient_name' => $patient->name,
             'patient_phone' => $patient->phone,
             'chief_complaint' => $data['chief_complaint'],
-            'queue_date' => now()->toDateString(),
         ]);
 
         $this->broadcastQueueUpdate($clinicId, $doctorId);
@@ -84,12 +69,41 @@ class QueueService
         return $queueItem;
     }
 
+    /** @param array<string, mixed> $attributes */
+    private function createQueueItem(int $clinicId, int $doctorId, array $attributes): QueueItem
+    {
+        return DB::transaction(function () use ($clinicId, $doctorId, $attributes): QueueItem {
+            Clinic::query()->lockForUpdate()->findOrFail($clinicId);
+            User::where('clinic_id', $clinicId)->findOrFail($doctorId);
+            $date = $this->calendar->today($clinicId)->toDateString();
+
+            return QueueItem::create([
+                ...$attributes,
+                'clinic_id' => $clinicId,
+                'doctor_id' => $doctorId,
+                'queue_number' => $this->generateQueueNumber($clinicId, $date),
+                'token' => $this->generateToken(),
+                'position' => $this->getNextPosition($clinicId, $doctorId, $date),
+                'status' => 'waiting',
+                'queue_date' => $date,
+            ]);
+        }, 3);
+    }
+
     public function callPatient(QueueItem $queueItem): QueueItem
     {
-        $queueItem->update([
-            'status' => 'called',
-            'called_at' => now(),
-        ]);
+        $queueItem = DB::transaction(function () use ($queueItem): QueueItem {
+            $locked = $this->lockQueueItem($queueItem);
+            if ($locked->status !== 'waiting') {
+                throw new ConflictHttpException('Queue item is not in waiting status.');
+            }
+
+            $locked->update(['status' => 'called', 'called_at' => now()]);
+            $this->recalculatePositions($locked->clinic_id, $locked->doctor_id, $locked->queue_date->toDateString());
+
+            return $locked;
+        }, 3);
+        Cache::forget("queue_status:{$queueItem->token}");
 
         $doctor = User::find($queueItem->doctor_id);
         $poliName = $doctor !== null ? $doctor->position ?? 'Poli' : 'Poli';
@@ -109,12 +123,19 @@ class QueueService
 
     public function completeConsultation(QueueItem $queueItem): QueueItem
     {
-        $queueItem->update([
-            'status' => 'done',
-            'completed_at' => now(),
-        ]);
+        $queueItem = DB::transaction(function () use ($queueItem): QueueItem {
+            $locked = $this->lockQueueItem($queueItem);
+            if (! in_array($locked->status, ['called', 'in_progress'], true)) {
+                throw new ConflictHttpException('Queue item cannot be completed from current status.');
+            }
 
-        $this->recalculatePositions($queueItem->clinic_id, $queueItem->doctor_id);
+            $locked->update(['status' => 'done', 'completed_at' => now()]);
+            $this->recalculatePositions($locked->clinic_id, $locked->doctor_id, $locked->queue_date->toDateString());
+
+            return $locked;
+        }, 3);
+        Cache::forget("queue_status:{$queueItem->token}");
+
         $this->broadcastQueueUpdate($queueItem->clinic_id, $queueItem->doctor_id);
 
         return $queueItem;
@@ -122,31 +143,57 @@ class QueueService
 
     public function transferQueue(QueueItem $queueItem, int $newDoctorId): QueueItem
     {
-        $oldDoctorId = $queueItem->doctor_id;
+        [$queueItem, $oldDoctorId] = DB::transaction(function () use ($queueItem, $newDoctorId): array {
+            $locked = $this->lockQueueItem($queueItem);
+            $oldDoctorId = $locked->doctor_id;
+            if ($oldDoctorId === $newDoctorId) {
+                return [$locked, $oldDoctorId];
+            }
+            if (in_array($locked->status, ['done', 'skipped'], true)) {
+                throw new ConflictHttpException('A closed queue item cannot be transferred.');
+            }
 
-        $queueItem->update([
-            'doctor_id' => $newDoctorId,
-            'position' => $this->getNextPosition($queueItem->clinic_id, $newDoctorId),
-        ]);
+            User::where('clinic_id', $locked->clinic_id)->findOrFail($newDoctorId);
+            $date = $locked->queue_date->toDateString();
+            $locked->update([
+                'doctor_id' => $newDoctorId,
+                'position' => $this->getNextPosition($locked->clinic_id, $newDoctorId, $date),
+            ]);
+            $this->recalculatePositions($locked->clinic_id, $oldDoctorId, $date);
 
-        $this->recalculatePositions($queueItem->clinic_id, $oldDoctorId);
+            return [$locked, $oldDoctorId];
+        }, 3);
+        Cache::forget("queue_status:{$queueItem->token}");
+
         $this->broadcastQueueUpdate($queueItem->clinic_id, $oldDoctorId);
         $this->broadcastQueueUpdate($queueItem->clinic_id, $newDoctorId);
 
         return $queueItem;
     }
 
-    private function recalculatePositions(int $clinicId, int $doctorId): void
+    private function lockQueueItem(QueueItem $queueItem): QueueItem
+    {
+        Clinic::query()->lockForUpdate()->findOrFail($queueItem->clinic_id);
+
+        return QueueItem::query()->lockForUpdate()->findOrFail($queueItem->id);
+    }
+
+    private function recalculatePositions(int $clinicId, int $doctorId, string $date): void
     {
         $waitingItems = QueueItem::where('clinic_id', $clinicId)
             ->where('doctor_id', $doctorId)
             ->where('status', 'waiting')
-            ->whereDate('queue_date', now()->toDateString())
-            ->orderBy('created_at')
+            ->whereDate('queue_date', $date)
+            ->orderBy('position')
+            ->orderBy('id')
             ->get();
 
         foreach ($waitingItems as $index => $item) {
             $newPosition = $index + 1;
+            if ($item->position === $newPosition) {
+                continue;
+            }
+
             $item->update(['position' => $newPosition]);
 
             // Trigger WA reminders
@@ -161,12 +208,13 @@ class QueueService
                     $clinicId,
                     $item->patient_phone,
                     $type,
-                    $message
+                    $message,
+                    (string) $item->id
                 );
             }
 
             // Invalidate public tracking cache
-            Cache::forget("queue_status:{$item->token}");
+            DB::afterCommit(fn () => Cache::forget("queue_status:{$item->token}"));
 
             // Push notification via FCM will be implemented in mobile step
             // Log::info("Push notification queued for position {$newPosition}: {$item->patient_name}");
@@ -175,6 +223,7 @@ class QueueService
 
     private function broadcastQueueUpdate(int $clinicId, int $doctorId): void
     {
+        Cache::forget("queue_snap:v2:{$clinicId}:{$doctorId}");
         $snapshot = $this->getQueueSnapshot($clinicId, $doctorId);
 
         broadcast(new QueueUpdated($clinicId, $doctorId, $snapshot));
@@ -184,16 +233,16 @@ class QueueService
     /** @return array<string, mixed> */
     public function getQueueSnapshot(int $clinicId, int $doctorId): array
     {
-        $cacheKey = "queue_snap:{$clinicId}:{$doctorId}";
+        $cacheKey = "queue_snap:v2:{$clinicId}:{$doctorId}";
 
         /** @var array<string, mixed> */
         return Cache::remember($cacheKey, 30, function () use ($clinicId, $doctorId): array {
             $items = QueueItem::where('clinic_id', $clinicId)
                 ->where('doctor_id', $doctorId)
-                ->whereDate('queue_date', now()->toDateString())
+                ->whereDate('queue_date', $this->calendar->today($clinicId)->toDateString())
                 ->whereIn('status', ['waiting', 'called', 'in_progress'])
                 ->orderBy('position')
-                ->get(['id', 'queue_number', 'patient_name', 'status', 'position'])
+                ->get(['id', 'queue_number', 'status', 'position'])
                 ->toArray();
 
             return [
@@ -206,11 +255,10 @@ class QueueService
         });
     }
 
-    private function generateQueueNumber(int $clinicId, int $doctorId): string
+    private function generateQueueNumber(int $clinicId, string $date): string
     {
         $count = QueueItem::where('clinic_id', $clinicId)
-            ->where('doctor_id', $doctorId)
-            ->whereDate('queue_date', now()->toDateString())
+            ->whereDate('queue_date', $date)
             ->count();
 
         return str_pad((string) ($count + 1), 3, '0', STR_PAD_LEFT);
@@ -225,14 +273,14 @@ class QueueService
         return $token;
     }
 
-    private function getNextPosition(int $clinicId, int $doctorId): int
+    private function getNextPosition(int $clinicId, int $doctorId, string $date): int
     {
-        $count = QueueItem::where('clinic_id', $clinicId)
+        $highestPosition = QueueItem::where('clinic_id', $clinicId)
             ->where('doctor_id', $doctorId)
             ->where('status', 'waiting')
-            ->whereDate('queue_date', now()->toDateString())
-            ->count();
+            ->whereDate('queue_date', $date)
+            ->max('position');
 
-        return $count + 1;
+        return (int) $highestPosition + 1;
     }
 }

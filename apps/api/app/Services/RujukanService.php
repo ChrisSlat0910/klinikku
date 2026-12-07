@@ -62,7 +62,8 @@ class RujukanService
                 $clinicId,
                 $patient->phone,
                 'referral_delivered',
-                $message
+                $message,
+                (string) $referral->id
             );
         }
 

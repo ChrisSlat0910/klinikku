@@ -113,14 +113,8 @@ class AiService
     {
         return match ($task) {
             'reminder-draft' => sprintf(
-                'Buatkan pesan pengingat janji temu dalam Bahasa Indonesia yang ramah dan profesional untuk pasien bernama %s dengan dokter %s pada tanggal %s. Maksimal 3 kalimat.',
-                $context['patient_name'] ?? 'Pasien',
-                $context['doctor_name'] ?? 'Dokter',
+                'Buatkan pesan pengingat janji temu dalam Bahasa Indonesia yang ramah dan profesional untuk janji pada %s. Maksimal 3 kalimat.',
                 $context['scheduled_at'] ?? 'besok'
-            ),
-            'prefill' => sprintf(
-                'Berdasarkan riwayat medis berikut: %s. Buatkan ringkasan singkat kondisi pasien dalam Bahasa Indonesia untuk membantu dokter mengisi form. Maksimal 100 kata. HARUS diverifikasi dokter sebelum disimpan.',
-                json_encode($context['history'] ?? [])
             ),
             'daily-report' => sprintf(
                 'Buatkan ringkasan operasional harian klinik dalam Bahasa Indonesia berdasarkan data berikut: %s pasien dikunjungi, %s antrian selesai, pendapatan Rp %s. Maksimal 5 kalimat.',

@@ -40,6 +40,7 @@ class RmeController extends BaseController
 
         $records = MedicalRecord::withoutGlobalScope('clinic')
             ->where('patient_id', $patientId)
+            ->when(! $this->rmeService->canAccessRme($clinicId, $patientId), fn ($query) => $query->where('clinic_id', $clinicId))
             ->with(['clinic', 'doctor', 'diagnoses'])
             ->orderByDesc('created_at')
             ->paginate(20);
@@ -56,7 +57,13 @@ class RmeController extends BaseController
     {
         $clinicId = (int) app('clinic_id');
 
-        $rme = MedicalRecord::where('clinic_id', $clinicId)
+        $rme = MedicalRecord::withoutGlobalScope('clinic')
+            ->where(function ($query) use ($clinicId): void {
+                $query->where('clinic_id', $clinicId)
+                    ->orWhereHas('patient.consents', fn ($consent) => $consent
+                        ->where('clinic_id', $clinicId)
+                        ->where('granted', true));
+            })
             ->with(['patient', 'doctor', 'diagnoses', 'prescriptions.items', 'referral', 'labOrders.result'])
             ->find($id);
 

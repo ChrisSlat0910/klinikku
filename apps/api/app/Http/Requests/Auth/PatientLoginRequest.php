@@ -15,7 +15,8 @@ class PatientLoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'nik' => ['required', 'string', 'size:16'],
+            'nik' => ['required', 'string', 'regex:/^[0-9]{16}$/'],
+            'clinic_id' => ['nullable', 'integer', 'min:1'],
             'password' => ['required', 'string'],
         ];
     }

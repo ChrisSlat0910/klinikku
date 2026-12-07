@@ -65,6 +65,18 @@ jobs:
           cp .env.example .env
           php artisan key:generate
 
+      - name: Verify migrations and readiness against MySQL and Redis
+        working-directory: apps/api
+        env:
+          DB_DATABASE: klinikku_test
+          DB_PASSWORD: root
+        run: |
+          php artisan migrate --force --no-interaction
+          php artisan serve --host=127.0.0.1 --port=8081 > /tmp/klinikku-api.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:8081/api/health
+
       - name: Configure test environment
         working-directory: apps/api
         run: |
@@ -84,6 +96,14 @@ jobs:
       - name: Run Pest tests
         working-directory: apps/api
         run: ./vendor/bin/pest --coverage
+
+      - name: Exercise a complete reception-to-payment flow against MySQL
+        working-directory: apps/api
+        env:
+          DB_CONNECTION: mysql
+          DB_DATABASE: klinikku_test
+          DB_PASSWORD: root
+        run: ./vendor/bin/pest --filter=VisitSmokeTest
 
   frontend-web:
     name: Frontend Web (Nuxt 4)

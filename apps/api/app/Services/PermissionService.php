@@ -29,6 +29,9 @@ class PermissionService
         }
 
         // Layer 2: Check role permissions
-        return $user->hasPermissionTo($permission);
+        return $user->roles()
+            ->whereIn('roles.id', ClinicRoles::visibleTo((int) $user->clinic_id)->select('roles.id'))
+            ->whereHas('permissions', fn ($query) => $query->where('name', $permission)->where('guard_name', 'web'))
+            ->exists();
     }
 }
