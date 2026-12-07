@@ -76,6 +76,8 @@ Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(functi
 
     // RME
     Route::prefix('rme')->group(function (): void {
+        Route::get('/prescription-drugs', [PrescriptionController::class, 'catalog'])
+            ->middleware('staff.permission:prescription.create');
         Route::post('/{id}/prescriptions', [PrescriptionController::class, 'store'])
             ->whereNumber('id')->middleware('staff.permission:prescription.create');
         Route::post('/', [RmeController::class, 'store'])->middleware('staff.permission:rme.create');

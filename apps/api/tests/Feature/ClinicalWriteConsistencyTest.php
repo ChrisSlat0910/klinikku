@@ -44,6 +44,8 @@ class ClinicalWriteConsistencyTest extends TestCase
             ->with($this->staff, 'prescription.create')->andReturn(true);
         $item = ['quantity' => 2, 'dosage' => 'Fixture', 'frequency' => 'Fixture', 'duration_days' => 1];
 
+        $this->getJson('/api/v1/rme/prescription-drugs?search=drug')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $localDrug->id);
         $this->postJson('/api/v1/rme/1/prescriptions', ['items' => [$item + ['drug_id' => $foreignDrug->id]]])
             ->assertUnprocessable();
         $this->assertDatabaseCount('prescriptions', 0);

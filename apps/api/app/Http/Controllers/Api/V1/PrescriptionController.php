@@ -8,11 +8,29 @@ use App\Models\MedicalRecord;
 use App\Models\Prescription;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class PrescriptionController extends BaseController
 {
+    public function catalog(Request $request): JsonResponse
+    {
+        $criteria = $request->validate(['search' => ['nullable', 'string', 'max:100']]);
+        $query = Drug::where('clinic_id', app('clinic_id'))->where('is_active', true);
+        if (isset($criteria['search'])) {
+            $term = '%'.$criteria['search'].'%';
+            $query->where(fn ($query) => $query->where('name', 'like', $term)->orWhere('generic_name', 'like', $term));
+        }
+
+        $page = $query->orderBy('name')->orderBy('id')->paginate(25, ['id', 'name', 'generic_name', 'unit', 'stock']);
+
+        return $this->paginated($page->items(), [
+            'page' => $page->currentPage(), 'per_page' => $page->perPage(),
+            'total' => $page->total(), 'last_page' => $page->lastPage(),
+        ]);
+    }
+
     public function store(CreatePrescriptionRequest $request, int $id): JsonResponse
     {
         $doctor = $request->user();
