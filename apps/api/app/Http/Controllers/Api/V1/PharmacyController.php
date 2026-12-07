@@ -56,16 +56,16 @@ class PharmacyController extends BaseController
             return $this->notFound('Prescription not found.');
         }
 
-        if ($prescription->status === 'dispensed') {
-            return $this->error('CONFLICT', 'Prescription already dispensed.', 409);
-        }
-
         try {
             $prescription = $this->pharmacyService->dispense($prescription, $user);
 
             return $this->success($prescription);
         } catch (\RuntimeException $e) {
             $message = $e->getMessage();
+            if ($message === 'ALREADY_DISPENSED') {
+                return $this->error('CONFLICT', 'Prescription already dispensed.', 409);
+            }
+
             if (str_starts_with($message, 'INSUFFICIENT_STOCK:')) {
                 $drugName = str_replace('INSUFFICIENT_STOCK:', '', $message);
 

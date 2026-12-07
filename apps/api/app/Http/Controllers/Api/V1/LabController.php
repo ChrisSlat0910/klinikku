@@ -68,11 +68,15 @@ class LabController extends BaseController
             return $this->notFound('Lab order not found.');
         }
 
-        if ($order->status === 'completed') {
-            return $this->error('CONFLICT', 'Lab result already submitted.', 409);
-        }
+        try {
+            $result = $this->labService->submitResult($order, $user, $request->validated());
+        } catch (\RuntimeException $exception) {
+            if ($exception->getMessage() === 'LAB_RESULT_ALREADY_SUBMITTED') {
+                return $this->error('CONFLICT', 'Lab result already submitted.', 409);
+            }
 
-        $result = $this->labService->submitResult($order, $user, $request->validated());
+            throw $exception;
+        }
 
         return $this->success($result, 201);
     }

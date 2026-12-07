@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\LabOrder;
 use App\Models\LabResult;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 
 class LabService
 {
@@ -35,14 +36,24 @@ class LabService
      */
     public function submitResult(LabOrder $order, User $analyst, array $data): LabResult
     {
-        $order->update(['status' => 'completed']);
+        $result = DB::transaction(function () use ($order, $analyst, $data): LabResult {
+            $lockedOrder = LabOrder::query()->lockForUpdate()->findOrFail($order->id);
 
-        $result = LabResult::create([
-            'lab_order_id' => $order->id,
-            'analysed_by' => $analyst->id,
-            'results' => $data['results'],
-            'interpretation' => $data['interpretation'] ?? null,
-        ]);
+            if ($lockedOrder->status === 'completed') {
+                throw new \RuntimeException('LAB_RESULT_ALREADY_SUBMITTED');
+            }
+
+            $result = LabResult::create([
+                'lab_order_id' => $lockedOrder->id,
+                'analysed_by' => $analyst->id,
+                'results' => $data['results'],
+                'interpretation' => $data['interpretation'] ?? null,
+            ]);
+
+            $lockedOrder->update(['status' => 'completed']);
+
+            return $result;
+        }, 3);
 
         // Notify patient via WA if they have a phone
         $patient = $order->patient;
