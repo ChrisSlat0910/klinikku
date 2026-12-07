@@ -73,9 +73,9 @@ class VisitSmokeTest extends TestCase
         $this->getJson("/api/public/queue/{$tracking}")->assertGone();
 
         $drug = Drug::create(['clinic_id' => $clinic->id, 'name' => 'Fixture', 'unit' => 'tablet', 'stock' => 10]);
-        $prescription = $this->prescription($clinic->id, $doctor->id, $patient, $record, $drug);
+        $prescriptionId = $this->createPrescription($record, $drug);
         $this->signIn($pharmacist);
-        $this->patchJson("/api/v1/pharmacy/prescriptions/{$prescription->id}/dispense")
+        $this->patchJson("/api/v1/pharmacy/prescriptions/{$prescriptionId}/dispense")
             ->assertOk()->assertJsonPath('data.status', 'dispensed');
         $this->signIn($cashier);
         $invoice = $this->postJson("/api/v1/billing/{$id}/pay", ['payment_method' => 'tunai'])
@@ -130,7 +130,8 @@ class VisitSmokeTest extends TestCase
         $this->assertDatabaseHas('appointments', ['clinic_id' => $clinicId, 'doctor_id' => $doctorId, 'status' => 'confirmed']);
         $this->assertSame(1, DB::table('appointments')->where('clinic_id', $clinicId)->count());
 
-        $pendingId = $this->prescription($clinicId, $doctorId, $patient, $record, $drug)->id;
+        $this->signIn($doctor);
+        $pendingId = $this->createPrescription($record, $drug);
         $pharmacistId = $pharmacist->id;
         $this->assertRace(static function () use ($clinicId, $pendingId, $pharmacistId): void {
             app()->instance('clinic_id', $clinicId);
@@ -160,18 +161,12 @@ class VisitSmokeTest extends TestCase
         $this->withToken($login->json('data.token'));
     }
 
-    private function prescription(int $clinicId, int $doctorId, int $patientId, int $recordId, Drug $drug): Prescription
+    private function createPrescription(int $recordId, Drug $drug): int
     {
-        $prescription = Prescription::create([
-            'clinic_id' => $clinicId, 'doctor_id' => $doctorId, 'patient_id' => $patientId,
-            'medical_record_id' => $recordId, 'status' => 'pending',
-        ]);
-        $prescription->items()->create([
-            'drug_id' => $drug->id, 'drug_name' => $drug->name, 'quantity' => 2,
-            'dosage' => 'Fixture', 'frequency' => 'Fixture', 'duration_days' => 1,
-        ]);
-
-        return $prescription;
+        return $this->postJson("/api/v1/rme/{$recordId}/prescriptions", ['items' => [[
+            'drug_id' => $drug->id, 'quantity' => 2, 'dosage' => 'Fixture',
+            'frequency' => 'Fixture', 'duration_days' => 1,
+        ]]])->assertCreated()->json('data.id');
     }
 
     private function assertRace(\Closure $operation, string $conflict): void

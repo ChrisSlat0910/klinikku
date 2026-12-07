@@ -105,6 +105,23 @@ jobs:
           DB_PASSWORD: root
         run: ./vendor/bin/pest --filter=VisitSmokeTest
 
+      - name: Verify Redis workers and scheduled delivery recovery
+        working-directory: apps/api
+        env:
+          DB_CONNECTION: mysql
+          DB_DATABASE: klinikku_test
+          DB_PASSWORD: root
+          QUEUE_CONNECTION: redis
+          CACHE_STORE: redis
+          FONNTE_TOKEN: ci-fixture
+          FONNTE_API_URL: http://127.0.0.1:8091
+        run: |
+          php -S 127.0.0.1:8091 tests/Fixtures/whatsapp-provider.php > /tmp/klinikku-provider.log 2>&1 &
+          provider_pid=$!
+          trap 'kill "$provider_pid" 2>/dev/null || true' EXIT
+          curl --silent --show-error --retry 10 --retry-connrefused http://127.0.0.1:8091/
+          ./vendor/bin/pest --filter=WorkerSmokeTest
+
   frontend-web:
     name: Frontend Web (Nuxt 4)
     runs-on: ubuntu-latest

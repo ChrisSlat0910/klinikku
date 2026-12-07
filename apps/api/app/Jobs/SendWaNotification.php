@@ -46,7 +46,7 @@ class SendWaNotification implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        $response = Http::timeout(10)->withHeaders(['Authorization' => $token])
+        $response = Http::timeout(10)->asForm()->withHeaders(['Authorization' => $token])
             ->post(rtrim((string) config('services.fonnte.url', 'https://api.fonnte.com'), '/').'/send', [
                 'target' => $notification->phone,
                 'message' => $notification->message,

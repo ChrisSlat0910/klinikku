@@ -15,10 +15,12 @@ use App\Models\QueueItem;
 use App\Models\User;
 use App\Services\AppointmentService;
 use App\Services\BillingService;
+use App\Services\GoogleIdentity;
 use App\Services\LabService;
 use App\Services\NotificationService;
 use App\Services\PermissionService;
 use App\Services\PharmacyService;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -31,6 +33,26 @@ use Tests\TestCase;
 
 class ClinicalWriteConsistencyTest extends TestCase
 {
+    public function test_doctor_can_create_a_prescription_using_only_stock_from_the_current_clinic(): void
+    {
+        DB::table('clinics')->insert(['id' => 2, 'name' => 'Second Clinic', 'slug' => 'second', 'clinic_type' => 'klinik_pratama']);
+        $localDrug = Drug::create(['clinic_id' => 1, 'name' => 'Local drug', 'unit' => 'tablet', 'stock' => 10]);
+        $foreignDrug = Drug::create(['clinic_id' => 2, 'name' => 'Foreign drug', 'unit' => 'tablet', 'stock' => 10]);
+        $this->staff->refresh();
+        Sanctum::actingAs($this->staff);
+        $this->mock(PermissionService::class)->shouldReceive('userCan')
+            ->with($this->staff, 'prescription.create')->andReturn(true);
+        $item = ['quantity' => 2, 'dosage' => 'Fixture', 'frequency' => 'Fixture', 'duration_days' => 1];
+
+        $this->postJson('/api/v1/rme/1/prescriptions', ['items' => [$item + ['drug_id' => $foreignDrug->id]]])
+            ->assertUnprocessable();
+        $this->assertDatabaseCount('prescriptions', 0);
+        $this->postJson('/api/v1/rme/1/prescriptions', ['items' => [$item + ['drug_id' => $localDrug->id]]])
+            ->assertCreated()->assertJsonPath('data.items.0.drug_name', 'Local drug');
+        $this->assertDatabaseHas('prescriptions', ['medical_record_id' => 1, 'patient_id' => 1, 'status' => 'pending']);
+        $this->assertDatabaseHas('drugs', ['id' => $localDrug->id, 'stock' => 10]);
+    }
+
     private User $staff;
 
     protected function setUp(): void
@@ -47,7 +69,10 @@ class ClinicalWriteConsistencyTest extends TestCase
                 || str_ends_with($file, '_add_granted_to_model_has_permissions_table.php')
                 || str_ends_with($file, '_add_clinic_to_roles_table.php')
                 || str_ends_with($file, '_add_event_key_to_wa_notifications_table.php')
-                || str_ends_with($file, '_add_timezone_to_clinics_table.php')) {
+                || str_ends_with($file, '_add_timezone_to_clinics_table.php')
+                || str_ends_with($file, '_create_patient_account_claims_table.php')
+                || str_ends_with($file, '_add_google_subject_to_patient_accounts_table.php')
+                || str_ends_with($file, '_create_personal_access_tokens_table.php')) {
                 (require $file)->up();
             }
             foreach ($tables as $table) {
@@ -284,6 +309,49 @@ class ClinicalWriteConsistencyTest extends TestCase
         $this->patchJson('/api/v1/patients/1/consent', ['clinic_id' => 2, 'granted' => false])
             ->assertOk()->assertJsonPath('data.consent.granted', false);
         $this->assertDatabaseCount('patient_consents', 1);
+    }
+
+    public function test_staff_verified_claim_expires_and_cannot_be_reused(): void
+    {
+        DB::table('patients')->where('id', 1)->update(['nik' => '0000000000000001']);
+        $this->staff->refresh();
+        Sanctum::actingAs($this->staff);
+        $this->mock(PermissionService::class)->shouldReceive('userCan')
+            ->with($this->staff, 'queue.register')->andReturn(true);
+
+        $this->postJson('/api/v1/patients/1/account-claims')->assertUnprocessable();
+        $expired = $this->postJson('/api/v1/patients/1/account-claims', ['identity_verified' => true])
+            ->assertCreated()->json('data.claim_token');
+        $this->travel(16)->minutes();
+        $details = ['email' => 'claim@example.test', 'password' => 'fixture-password'];
+        $this->postJson('/api/v1/auth/patient/claim', $details + ['claim_token' => $expired])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'INVALID_CLAIM');
+
+        $token = $this->postJson('/api/v1/patients/1/account-claims', ['identity_verified' => true])
+            ->assertCreated()->json('data.claim_token');
+        $this->assertDatabaseHas('patient_account_claims', ['patient_id' => 1, 'token_hash' => hash('sha256', $token)]);
+        $this->postJson('/api/v1/auth/patient/claim', $details + ['claim_token' => $token])
+            ->assertCreated()->assertJsonPath('data.patient_id', 1);
+        $this->postJson('/api/v1/auth/patient/claim', $details + ['claim_token' => $token])
+            ->assertUnprocessable()->assertJsonPath('error.code', 'INVALID_CLAIM');
+        $this->assertDatabaseCount('patient_accounts', 1);
+    }
+
+    public function test_google_sign_in_requires_a_verified_subject_linked_by_the_patient(): void
+    {
+        $account = PatientAccount::create(['patient_id' => 1, 'email' => 'patient@example.test', 'password' => 'fixture-password']);
+        $google = $this->mock(GoogleIdentity::class);
+        $google->shouldReceive('configured')->andReturn(true);
+        $google->shouldReceive('subject')->with('verified-token')->andReturn('google-subject');
+        $token = ['id_token' => 'verified-token'];
+        $this->postJson('/api/v1/auth/patient/google', $token + ['clinic_id' => 1])->assertUnauthorized();
+        Sanctum::actingAs($account);
+        $this->postJson('/api/v1/auth/patient/google/link', $token + ['password' => 'wrong'])->assertUnauthorized();
+        $this->postJson('/api/v1/auth/patient/google/link', $token + ['password' => 'fixture-password'])->assertOk();
+        Auth::forgetGuards();
+        $this->postJson('/api/v1/auth/patient/google', $token + ['clinic_id' => 2])->assertUnauthorized();
+        $this->postJson('/api/v1/auth/patient/google', $token + ['clinic_id' => 1])
+            ->assertOk()->assertJsonPath('data.patient.id', 1);
     }
 
     public function test_online_queue_uses_the_authenticated_patient_instead_of_overlapping_staff_ids(): void
