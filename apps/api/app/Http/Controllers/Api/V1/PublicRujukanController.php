@@ -12,7 +12,7 @@ class PublicRujukanController extends BaseController
     {
         $referral = Referral::withoutGlobalScope('clinic')
             ->where('digital_code', $code)
-            ->with(['patient', 'doctor', 'clinic'])
+            ->with(['clinic'])
             ->first();
 
         if (! $referral instanceof Referral) {
@@ -32,23 +32,12 @@ class PublicRujukanController extends BaseController
         return $this->success([
             'digital_code' => $referral->digital_code,
             'status' => $referral->status,
-            'patient' => [
-                'name' => $referral->patient?->name,
-                'nik' => $referral->patient?->nik,
-                'dob' => $referral->patient?->dob?->toDateString(),
-                'gender' => $referral->patient?->gender,
-            ],
-            'doctor' => [
-                'name' => $referral->doctor?->name,
-            ],
             'referring_clinic' => [
                 'name' => $referral->clinic?->name,
             ],
             'destination_facility' => $referral->destination_facility,
             'destination_specialty' => $referral->destination_specialty,
             'urgency' => $referral->urgency,
-            'reason' => $referral->reason,
-            'summary' => $referral->summary,
             'expires_at' => $referral->expires_at?->toISOString(),
         ]);
     }

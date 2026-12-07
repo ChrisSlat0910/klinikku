@@ -25,14 +25,25 @@ class HealthController extends BaseController
             $redisOk = false;
         }
 
+        $services = [
+            'database' => $dbOk ? 'ok' : 'error',
+            'cache' => $redisOk ? 'ok' : 'error',
+        ];
+
+        if (! $dbOk || ! $redisOk) {
+            return response()->json([
+                'success' => false,
+                'data' => null,
+                'error' => ['code' => 'DEPENDENCY_UNAVAILABLE', 'message' => 'A required service is unavailable.'],
+                'meta' => ['services' => $services],
+            ], 503);
+        }
+
         return $this->success([
             'status' => 'ok',
             'version' => '1.0.0',
             'timestamp' => now()->toISOString(),
-            'services' => [
-                'database' => $dbOk ? 'ok' : 'error',
-                'cache' => $redisOk ? 'ok' : 'error',
-            ],
+            'services' => $services,
         ]);
     }
 }

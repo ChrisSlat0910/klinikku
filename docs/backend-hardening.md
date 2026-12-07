@@ -8,6 +8,13 @@
 - Send pharmacy broadcasts and lab notifications after the database transaction returns so a rolled-back write does not publish a success notification.
 - Verify rollback and replay behavior with SQLite fixtures based on the production migrations. Verify row-lock behavior with concurrent requests against MySQL separately.
 
+## API boundaries and readiness
+
+- Apply the existing seeded permission names to every staff operation. Resolve explicit user overrides before role permissions and deny missing permissions or inactive staff accounts.
+- Keep the normal health payload on success. Return HTTP 503 and per-service readiness when MySQL or Redis is unavailable.
+- Limit the public referral response to verification and routing information. Remove patient names from display polling and queue broadcast snapshots.
+- Keep tenant-owned custom roles, delegation rules, patient identity verification, consent lifecycle, and tenant-owned relations as separate work. A route permission alone does not establish object ownership.
+
 ## Remaining implementation sequence
 
 1. Enforce the seeded permission matrix and tenant ownership at server boundaries. Correct patient identity, medical-record consent, and disclosure on public endpoints.

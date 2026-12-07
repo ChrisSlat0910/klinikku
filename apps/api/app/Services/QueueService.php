@@ -193,7 +193,7 @@ class QueueService
                 ->whereDate('queue_date', now()->toDateString())
                 ->whereIn('status', ['waiting', 'called', 'in_progress'])
                 ->orderBy('position')
-                ->get(['id', 'queue_number', 'patient_name', 'status', 'position'])
+                ->get(['id', 'queue_number', 'status', 'position'])
                 ->toArray();
 
             return [

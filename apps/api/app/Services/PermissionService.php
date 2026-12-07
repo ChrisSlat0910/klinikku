@@ -29,6 +29,6 @@ class PermissionService
         }
 
         // Layer 2: Check role permissions
-        return $user->hasPermissionTo($permission);
+        return $user->checkPermissionTo($permission);
     }
 }
