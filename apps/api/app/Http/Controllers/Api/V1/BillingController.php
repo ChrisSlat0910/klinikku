@@ -61,6 +61,10 @@ class BillingController extends BaseController
             return $this->notFound('Queue item not found.');
         }
 
+        if ($queueItem->patient_id === null) {
+            return $this->error('PATIENT_REQUIRED', 'A patient record is required before billing this visit.', 422);
+        }
+
         $validated = $request->validated();
 
         try {

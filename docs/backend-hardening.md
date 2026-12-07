@@ -42,6 +42,8 @@
 
 ## Verification and follow-up
 
-- Run parallel queue allocations in separate worker processes against MySQL. Extend coverage to parallel appointment booking, payments, and dispensing before production rollout.
+- Run the clinical visit in CI with separate reception, doctor, pharmacy, and cashier accounts. Create the prescription as a fixture because prescription authoring has no API route.
+- Run queue allocation, appointment booking, payment, and dispensing in separate worker processes against MySQL. Assert persisted outcomes and the expected conflict for the second booking, payment, and dispensing attempt.
+- Reject billing for an unlinked guest visit with HTTP 422 before attempting to insert an invoice. The invoice schema requires a patient record.
 - Add trusted identity verification and assisted linking before re-enabling Google login or attaching an account to an existing patient record.
 - Align the legacy DOCX endpoint examples with the live router as integrations are implemented. The active reception endpoints are `GET /api/v1/patients`, `GET /api/v1/patients/lookup?nik=…`, `GET /api/v1/patients/{id}`, and `POST /api/v1/patients`. Patients manage their own grant through `PATCH /api/v1/patients/{id}/consent`.
