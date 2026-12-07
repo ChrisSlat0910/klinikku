@@ -9,6 +9,8 @@ use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\Icd10Controller;
 use App\Http\Controllers\Api\V1\LabController;
 use App\Http\Controllers\Api\V1\PatientAuthController;
+use App\Http\Controllers\Api\V1\PatientConsentController;
+use App\Http\Controllers\Api\V1\PatientController;
 use App\Http\Controllers\Api\V1\PharmacyController;
 use App\Http\Controllers\Api\V1\PublicQueueController;
 use App\Http\Controllers\Api\V1\PublicRujukanController;
@@ -34,13 +36,24 @@ Route::prefix('v1/auth')->middleware('api')->group(function (): void {
 
 // Patient auth
 Route::prefix('v1/auth/patient')->middleware('api')->group(function (): void {
-    Route::post('/register', [PatientAuthController::class, 'register']);
+    Route::post('/register', [PatientAuthController::class, 'register'])->middleware('throttle:5,1');
     Route::post('/login', [PatientAuthController::class, 'login'])->middleware('throttle:5,1');
-    Route::post('/google', [PatientAuthController::class, 'google']);
+    Route::post('/google', [PatientAuthController::class, 'google'])->middleware('throttle:5,1');
 });
+
+Route::patch('/v1/patients/{id}/consent', PatientConsentController::class)
+    ->whereNumber('id')
+    ->middleware('auth:sanctum');
 
 // Protected v1 routes
 Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'clinic'])->group(function (): void {
+    Route::prefix('patients')->middleware('staff.permission:queue.register')->group(function (): void {
+        Route::get('/', [PatientController::class, 'index']);
+        Route::get('/lookup', [PatientController::class, 'lookup']);
+        Route::get('/{id}', [PatientController::class, 'show'])->whereNumber('id');
+        Route::post('/', [PatientController::class, 'store']);
+    });
+
     // Queue management
     Route::prefix('queue')->group(function (): void {
         Route::get('/', [QueueController::class, 'index'])->middleware('staff.permission:queue.view');

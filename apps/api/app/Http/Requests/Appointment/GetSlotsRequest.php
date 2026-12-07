@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Appointment;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class GetSlotsRequest extends FormRequest
 {
@@ -15,7 +16,7 @@ class GetSlotsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'doctor_id' => ['required', 'exists:users,id'],
+            'doctor_id' => ['required', Rule::exists('users', 'id')->where('clinic_id', app('clinic_id'))],
             'date' => ['required', 'date', 'after_or_equal:today'],
         ];
     }

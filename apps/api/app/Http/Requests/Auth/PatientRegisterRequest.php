@@ -17,8 +17,8 @@ class PatientRegisterRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:20'],
-            'nik' => ['required', 'string', 'size:16'],
-            'email' => ['required', 'email'],
+            'nik' => ['required', 'string', 'regex:/^[0-9]{16}$/'],
+            'email' => ['required', 'email', 'max:255', 'unique:patient_accounts,email'],
             'password' => ['required', 'string', 'min:8'],
             'dob' => ['nullable', 'date'],
             'gender' => ['nullable', 'in:M,F'],

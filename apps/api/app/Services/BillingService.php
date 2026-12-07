@@ -9,25 +9,24 @@ use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class BillingService
 {
     public function getOrCreateInvoice(QueueItem $queueItem): Invoice
     {
-        $existing = Invoice::where('queue_item_id', $queueItem->id)
-            ->where('status', 'pending')
-            ->first();
-
-        if ($existing instanceof Invoice) {
-            return $existing->load(['items', 'patient']);
-        }
-
         return DB::transaction(function () use ($queueItem): Invoice {
+            $queueItem = QueueItem::query()->lockForUpdate()->findOrFail($queueItem->id);
+            $existing = $this->findInvoice($queueItem);
+            if ($existing instanceof Invoice) {
+                return $existing;
+            }
+
             $invoice = Invoice::create([
                 'clinic_id' => $queueItem->clinic_id,
                 'queue_item_id' => $queueItem->id,
                 'patient_id' => $queueItem->patient_id,
-                'invoice_number' => $this->generateInvoiceNumber(),
+                'invoice_number' => 'INV-'.now()->format('Ymd').'-'.Str::ulid(),
                 'subtotal' => 0,
                 'discount' => 0,
                 'total' => 0,
@@ -73,25 +72,43 @@ class BillingService
             ]);
 
             return $invoice->load(['items', 'patient']);
-        });
+        }, 3);
+    }
+
+    public function findInvoice(QueueItem $queueItem): ?Invoice
+    {
+        return Invoice::where('clinic_id', $queueItem->clinic_id)
+            ->where('queue_item_id', $queueItem->id)
+            ->with(['items', 'patient'])
+            ->orderByRaw("CASE WHEN status = 'paid' THEN 0 ELSE 1 END")
+            ->orderBy('id')
+            ->first();
     }
 
     public function processPayment(Invoice $invoice, User $kasir, string $paymentMethod, float $discount = 0): Invoice
     {
-        if ($invoice->status === 'paid') {
-            throw new \RuntimeException('ALREADY_PAID');
-        }
+        $invoice = DB::transaction(function () use ($invoice, $kasir, $paymentMethod, $discount): Invoice {
+            $lockedInvoice = Invoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            if ($lockedInvoice->status === 'paid') {
+                throw new \RuntimeException('ALREADY_PAID');
+            }
 
-        $total = (float) $invoice->subtotal - $discount;
+            $total = (float) $lockedInvoice->subtotal - $discount;
+            if ($total < 0) {
+                throw new \RuntimeException('DISCOUNT_EXCEEDS_SUBTOTAL');
+            }
 
-        $invoice->update([
-            'cashier_id' => $kasir->id,
-            'payment_method' => $paymentMethod,
-            'discount' => $discount,
-            'total' => $total,
-            'status' => 'paid',
-            'paid_at' => now(),
-        ]);
+            $lockedInvoice->update([
+                'cashier_id' => $kasir->id,
+                'payment_method' => $paymentMethod,
+                'discount' => $discount,
+                'total' => $total,
+                'status' => 'paid',
+                'paid_at' => now(),
+            ]);
+
+            return $lockedInvoice;
+        }, 3);
 
         $invoice->load(['items', 'patient', 'clinic']);
 
@@ -118,13 +135,5 @@ class BillingService
             // PDF generation failure should not block payment
             Log::error('Kwitansi PDF generation failed: '.$e->getMessage());
         }
-    }
-
-    private function generateInvoiceNumber(): string
-    {
-        $prefix = 'INV-'.now()->format('Ymd').'-';
-        $count = Invoice::where('invoice_number', 'like', $prefix.'%')->count();
-
-        return $prefix.str_pad((string) ($count + 1), 4, '0', STR_PAD_LEFT);
     }
 }

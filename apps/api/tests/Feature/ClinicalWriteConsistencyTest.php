@@ -2,16 +2,26 @@
 
 namespace Tests\Feature;
 
+use App\Http\Requests\Queue\RegisterQueueRequest;
 use App\Models\Drug;
 use App\Models\DrugStockMovement;
+use App\Models\Invoice;
 use App\Models\LabOrder;
 use App\Models\LabResult;
+use App\Models\PatientAccount;
 use App\Models\Prescription;
+use App\Models\QueueItem;
 use App\Models\User;
+use App\Services\AppointmentService;
+use App\Services\BillingService;
 use App\Services\LabService;
 use App\Services\NotificationService;
+use App\Services\PermissionService;
 use App\Services\PharmacyService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Validator;
+use Laravel\Sanctum\Sanctum;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -26,7 +36,8 @@ class ClinicalWriteConsistencyTest extends TestCase
         // These workflows do not use the MySQL-specific diagnosis search tables.
         $tables = ['clinics', 'patients', 'users', 'queue_items', 'medical_records',
             'prescriptions', 'prescription_items', 'lab_orders', 'lab_results',
-            'drugs', 'drug_stock_movements'];
+            'drugs', 'drug_stock_movements', 'invoices', 'invoice_items', 'appointments', 'patient_accounts',
+            'patient_consents'];
         foreach (glob(database_path('migrations/*.php')) as $file) {
             foreach ($tables as $table) {
                 if (str_ends_with($file, "_create_{$table}_table.php")) {
@@ -90,6 +101,22 @@ class ClinicalWriteConsistencyTest extends TestCase
         $this->assertDatabaseHas('prescriptions', ['id' => $prescription->id, 'status' => 'dispensed']);
     }
 
+    public function test_queue_registration_requires_doctor_and_patient_from_the_current_clinic(): void
+    {
+        DB::table('clinics')->insert(['id' => 2, 'name' => 'Second Clinic', 'slug' => 'second', 'clinic_type' => 'klinik_pratama']);
+        $doctor = User::forceCreate(['clinic_id' => 2, 'name' => 'Second Doctor', 'email' => 'doctor@example.test', 'password' => 'fixture']);
+        DB::table('patients')->insert(['id' => 2, 'clinic_id' => 2, 'name' => 'Second Patient', 'phone' => '0000']);
+
+        $rules = (new RegisterQueueRequest)->rules();
+        $local = Validator::make(['doctor_id' => $this->staff->id, 'patient_id' => 1], $rules);
+        $foreign = Validator::make(['doctor_id' => $doctor->id, 'patient_id' => 2], $rules);
+
+        $this->assertFalse($local->errors()->has('doctor_id'));
+        $this->assertFalse($local->errors()->has('patient_id'));
+        $this->assertTrue($foreign->errors()->has('doctor_id'));
+        $this->assertTrue($foreign->errors()->has('patient_id'));
+    }
+
     public function test_stock_adjustment_rolls_back_when_the_movement_cannot_be_recorded(): void
     {
         $drug = Drug::create(['clinic_id' => 1, 'name' => 'Fixture', 'unit' => 'tablet', 'stock' => 10]);
@@ -106,6 +133,99 @@ class ClinicalWriteConsistencyTest extends TestCase
 
         $this->assertDatabaseHas('drugs', ['id' => $drug->id, 'stock' => 10]);
         $this->assertDatabaseCount('drug_stock_movements', 0);
+    }
+
+    public function test_reading_a_missing_invoice_does_not_create_a_bill(): void
+    {
+        $this->staff->refresh();
+        Sanctum::actingAs($this->staff);
+        $this->mock(PermissionService::class)
+            ->shouldReceive('userCan')->once()->with($this->staff, 'billing.view')->andReturn(true);
+
+        $this->getJson('/api/v1/billing/1')->assertNotFound();
+        $this->assertDatabaseCount('invoices', 0);
+    }
+
+    public function test_patient_directory_can_register_and_find_patients_in_its_own_clinic(): void
+    {
+        DB::table('clinics')->insert(['id' => 2, 'name' => 'Second Clinic', 'slug' => 'second', 'clinic_type' => 'klinik_pratama']);
+        DB::table('patients')->insert(['id' => 2, 'clinic_id' => 2, 'name' => 'Second Patient', 'phone' => '0000']);
+        $this->staff->refresh();
+        Sanctum::actingAs($this->staff);
+        $this->mock(PermissionService::class)
+            ->shouldReceive('userCan')->with($this->staff, 'queue.register')->andReturn(true);
+
+        $patient = ['name' => 'New Patient', 'phone' => '0000', 'nik' => '0000000000000001'];
+        $this->getJson('/api/v1/patients/2')->assertNotFound();
+        $this->postJson('/api/v1/patients', $patient)->assertCreated()->assertJsonPath('data.name', 'New Patient');
+        $this->postJson('/api/v1/patients', $patient)->assertConflict();
+        $this->getJson('/api/v1/patients/lookup?nik='.$patient['nik'])->assertOk()->assertJsonPath('data.name', 'New Patient');
+        $this->getJson('/api/v1/patients')->assertOk()->assertJsonPath('meta.total', 2);
+    }
+
+    public function test_appointment_rejects_overlaps_and_allows_adjacent_bookings(): void
+    {
+        Queue::fake();
+        $this->mock(NotificationService::class)->shouldReceive('sendWa')->twice()->andReturn(true);
+        $service = app(AppointmentService::class);
+        $slot = ['doctor_id' => $this->staff->id, 'patient_id' => 1, 'duration_minutes' => 30];
+        $service->book(1, $slot + ['scheduled_at' => '2030-01-01T10:00:00+07:00']);
+
+        try {
+            $service->book(1, $slot + ['scheduled_at' => '2030-01-01T03:15:00Z']);
+            $this->fail('Expected overlapping booking to be rejected.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('SLOT_NO_LONGER_AVAILABLE', $exception->getMessage());
+        }
+
+        $service->book(1, $slot + ['scheduled_at' => '2030-01-01T03:30:00Z']);
+        $this->assertDatabaseCount('appointments', 2);
+    }
+
+    public function test_public_registration_does_not_link_an_existing_patient_record(): void
+    {
+        DB::table('patients')->where('id', 1)->update(['nik' => '0000000000000001']);
+
+        $this->postJson('/api/v1/auth/patient/register', [
+            'clinic_id' => 1, 'nik' => '0000000000000001', 'name' => 'Demo Patient', 'phone' => '0000',
+            'email' => 'patient@example.test', 'password' => 'fixture-password',
+        ])->assertConflict()->assertJsonPath('error.code', 'ACCOUNT_LINK_REQUIRED');
+
+        $this->assertDatabaseCount('patient_accounts', 0);
+    }
+
+    public function test_only_the_patient_account_can_grant_and_revoke_its_consent(): void
+    {
+        DB::table('clinics')->insert(['id' => 2, 'name' => 'Second Clinic', 'slug' => 'second', 'clinic_type' => 'klinik_pratama']);
+        $request = ['clinic_id' => 2, 'granted' => true];
+        Sanctum::actingAs($this->staff);
+        $this->patchJson('/api/v1/patients/1/consent', $request)->assertForbidden();
+
+        $account = PatientAccount::create(['patient_id' => 1, 'email' => 'patient@example.test', 'password' => 'fixture']);
+        Sanctum::actingAs($account);
+        $this->patchJson('/api/v1/patients/2/consent', $request)->assertForbidden();
+        $this->patchJson('/api/v1/patients/1/consent', $request)->assertOk()->assertJsonPath('data.consent.granted', true);
+        $this->patchJson('/api/v1/patients/1/consent', ['clinic_id' => 2, 'granted' => false])
+            ->assertOk()->assertJsonPath('data.consent.granted', false);
+        $this->assertDatabaseCount('patient_consents', 1);
+    }
+
+    public function test_paid_invoice_is_reused_and_cannot_be_paid_again_from_stale_state(): void
+    {
+        $billing = app(BillingService::class);
+        $queue = QueueItem::findOrFail(1);
+        $invoice = $billing->getOrCreateInvoice($queue);
+        Invoice::whereKey($invoice->id)->update(['status' => 'paid']);
+
+        $this->assertSame($invoice->id, $billing->getOrCreateInvoice($queue)->id);
+        try {
+            $billing->processPayment($invoice, $this->staff, 'cash');
+            $this->fail('Expected repeat payment to be rejected.');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('ALREADY_PAID', $exception->getMessage());
+        }
+
+        $this->assertDatabaseCount('invoices', 1);
     }
 
     public function test_lab_order_stays_pending_when_storing_the_result_fails(): void

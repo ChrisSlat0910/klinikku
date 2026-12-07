@@ -15,6 +15,17 @@
 - Limit the public referral response to verification and routing information. Remove patient names from display polling and queue broadcast snapshots.
 - Keep tenant-owned custom roles, delegation rules, patient identity verification, consent lifecycle, and tenant-owned relations as separate work. A route permission alone does not establish object ownership.
 
+## Scheduling, billing, and the patient directory
+
+- Scope references to doctors, patients, records, and queue items in staff request validation to the active clinic. A two-clinic regression covers the registration boundary. Additional relationship consistency checks are still needed.
+- Serialize appointment creation on the doctor row. Compare complete time intervals after normalizing the requested start to UTC. Adjacent appointments remain valid, and the overlap search uses the existing 120-minute maximum.
+- Serialize walk-in and online queue allocation on the doctor row and use a single captured date for numbering and positions. Transfer and completion concurrency still need separate coverage.
+- Create invoices only during the payment flow. Return 404 when no invoice exists yet, prefer an existing paid invoice, and preserve existing invoice identifiers. New invoice identifiers use the dated prefix with a ULID.
+- Lock the invoice before processing payment and reject discounts that exceed the subtotal. Continue generating receipts after committing payment.
+- Give reception clinic-scoped patient list, lookup, details, and creation endpoints under the existing queue registration permission. Expose only directory fields. Patient-controlled consent remains separate from reception permissions.
+- Require the authenticated patient account to own the patient ID when granting or revoking consent. Consult the grant for cross-clinic records in both list and detail reads.
+- Block public self-service attachment to pre-existing patient records until verified linking is implemented. Accept an optional clinic ID at NIK login, and reject ambiguous account matches. Disable Google login until tokens can be verified by a trusted verifier.
+
 ## Remaining implementation sequence
 
 1. Enforce the seeded permission matrix and tenant ownership at server boundaries. Correct patient identity, medical-record consent, and disclosure on public endpoints.

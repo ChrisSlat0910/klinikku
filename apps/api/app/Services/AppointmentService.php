@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Jobs\SendAppointmentReminderJob;
 use App\Models\Appointment;
+use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class AppointmentService
 {
@@ -55,26 +57,36 @@ class AppointmentService
      */
     public function book(int $clinicId, array $data): Appointment
     {
-        // Check slot availability (race condition protection)
-        $conflict = Appointment::where('clinic_id', $clinicId)
-            ->where('doctor_id', $data['doctor_id'])
-            ->where('scheduled_at', $data['scheduled_at'])
-            ->where('status', 'confirmed')
-            ->exists();
+        $start = Carbon::parse($data['scheduled_at'])->utc();
+        $duration = (int) ($data['duration_minutes'] ?? 15);
+        $end = $start->copy()->addMinutes($duration);
 
-        if ($conflict) {
-            throw new \RuntimeException('SLOT_NO_LONGER_AVAILABLE');
-        }
+        $appointment = DB::transaction(function () use ($clinicId, $data, $start, $end, $duration): Appointment {
+            User::where('clinic_id', $clinicId)->lockForUpdate()->findOrFail($data['doctor_id']);
 
-        $appointment = Appointment::create([
-            'clinic_id' => $clinicId,
-            'doctor_id' => $data['doctor_id'],
-            'patient_id' => $data['patient_id'] ?? null,
-            'scheduled_at' => $data['scheduled_at'],
-            'duration_minutes' => $data['duration_minutes'] ?? 15,
-            'notes' => $data['notes'] ?? null,
-            'status' => 'confirmed',
-        ]);
+            $conflict = Appointment::where('clinic_id', $clinicId)
+                ->where('doctor_id', $data['doctor_id'])
+                ->where('status', 'confirmed')
+                ->where('scheduled_at', '>', $start->copy()->subMinutes(120))
+                ->where('scheduled_at', '<', $end)
+                ->get(['scheduled_at', 'duration_minutes'])
+                ->contains(fn (Appointment $existing): bool => Carbon::parse($existing->scheduled_at)
+                    ->addMinutes($existing->duration_minutes ?? 15)->gt($start));
+
+            if ($conflict) {
+                throw new \RuntimeException('SLOT_NO_LONGER_AVAILABLE');
+            }
+
+            return Appointment::create([
+                'clinic_id' => $clinicId,
+                'doctor_id' => $data['doctor_id'],
+                'patient_id' => $data['patient_id'],
+                'scheduled_at' => $start,
+                'duration_minutes' => $duration,
+                'notes' => $data['notes'] ?? null,
+                'status' => 'confirmed',
+            ]);
+        }, 3);
 
         $appointment->load(['patient', 'doctor']);
 

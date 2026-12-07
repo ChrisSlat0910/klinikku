@@ -11,7 +11,7 @@ class DisplayController extends BaseController
 {
     public function show(int $clinicId, int $doctorId): JsonResponse
     {
-        $cacheKey = "display:{$clinicId}:{$doctorId}";
+        $cacheKey = "display:v2:{$clinicId}:{$doctorId}";
 
         /** @var array<string, mixed> */
         $data = Cache::remember($cacheKey, 10, function () use ($clinicId, $doctorId): array {

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Rme;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class CreateRmeRequest extends FormRequest
 {
@@ -15,8 +16,8 @@ class CreateRmeRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'queue_item_id' => ['required', 'exists:queue_items,id'],
-            'patient_id' => ['required', 'exists:patients,id'],
+            'queue_item_id' => ['required', Rule::exists('queue_items', 'id')->where('clinic_id', app('clinic_id'))],
+            'patient_id' => ['required', Rule::exists('patients', 'id')->where('clinic_id', app('clinic_id'))],
             'subjective' => ['required', 'string', 'max:2000'],
             'objective' => ['required', 'string', 'max:2000'],
             'assessment' => ['required', 'string', 'max:2000'],

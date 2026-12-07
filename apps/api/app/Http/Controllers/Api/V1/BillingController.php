@@ -40,9 +40,9 @@ class BillingController extends BaseController
             return $this->notFound('Queue item not found.');
         }
 
-        $invoice = $this->billingService->getOrCreateInvoice($queueItem);
+        $invoice = $this->billingService->findInvoice($queueItem);
 
-        return $this->success($invoice);
+        return $invoice === null ? $this->notFound('Invoice not found.') : $this->success($invoice);
     }
 
     public function pay(ProcessPaymentRequest $request, int $queueItemId): JsonResponse
@@ -60,17 +60,10 @@ class BillingController extends BaseController
             return $this->notFound('Queue item not found.');
         }
 
-        $invoice = Invoice::where('queue_item_id', $queueItemId)
-            ->where('clinic_id', $clinicId)
-            ->first();
-
-        if (! $invoice instanceof Invoice) {
-            $invoice = $this->billingService->getOrCreateInvoice($queueItem);
-        }
-
         $validated = $request->validated();
 
         try {
+            $invoice = $this->billingService->getOrCreateInvoice($queueItem);
             $invoice = $this->billingService->processPayment(
                 $invoice,
                 $user,
@@ -82,6 +75,10 @@ class BillingController extends BaseController
         } catch (\RuntimeException $e) {
             if ($e->getMessage() === 'ALREADY_PAID') {
                 return $this->error('ALREADY_PAID', 'This invoice has already been paid.', 409);
+            }
+
+            if ($e->getMessage() === 'DISCOUNT_EXCEEDS_SUBTOTAL') {
+                return $this->error('DISCOUNT_EXCEEDS_SUBTOTAL', 'The discount cannot exceed the invoice subtotal.', 422);
             }
 
             throw $e;

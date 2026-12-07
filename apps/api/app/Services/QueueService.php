@@ -9,6 +9,7 @@ use App\Models\Patient;
 use App\Models\QueueItem;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class QueueService
@@ -22,28 +23,18 @@ class QueueService
      */
     public function registerWalkIn(int $clinicId, int $doctorId, array $data): QueueItem
     {
-        $queueNumber = $this->generateQueueNumber($clinicId, $doctorId);
-        $token = $this->generateToken();
-
-        $queueItem = QueueItem::create([
-            'clinic_id' => $clinicId,
-            'doctor_id' => $doctorId,
+        $queueItem = $this->createQueueItem($clinicId, $doctorId, [
             'patient_id' => $data['patient_id'] ?? null,
-            'queue_number' => $queueNumber,
-            'token' => $token,
-            'position' => $this->getNextPosition($clinicId, $doctorId),
-            'status' => 'waiting',
             'patient_name' => $data['patient_name'],
             'patient_phone' => $data['patient_phone'],
             'chief_complaint' => $data['chief_complaint'],
-            'queue_date' => now()->toDateString(),
         ]);
 
         // Send WA notification
         $message = "Halo {$data['patient_name']}! Antrian Anda telah terdaftar.\n"
-            ."No. Antrian: {$queueNumber}\n"
+            ."No. Antrian: {$queueItem->queue_number}\n"
             ."Posisi: {$queueItem->position}\n"
-            .'Pantau antrian: '.config('app.url')."/q/{$token}";
+            .'Pantau antrian: '.config('app.url')."/q/{$queueItem->token}";
 
         $this->notificationService->sendWa(
             $clinicId,
@@ -62,26 +53,36 @@ class QueueService
      */
     public function registerOnline(int $clinicId, int $doctorId, Patient $patient, array $data): QueueItem
     {
-        $queueNumber = $this->generateQueueNumber($clinicId, $doctorId);
-        $token = $this->generateToken();
-
-        $queueItem = QueueItem::create([
-            'clinic_id' => $clinicId,
-            'doctor_id' => $doctorId,
+        $queueItem = $this->createQueueItem($clinicId, $doctorId, [
             'patient_id' => $patient->id,
-            'queue_number' => $queueNumber,
-            'token' => $token,
-            'position' => $this->getNextPosition($clinicId, $doctorId),
-            'status' => 'waiting',
             'patient_name' => $patient->name,
             'patient_phone' => $patient->phone,
             'chief_complaint' => $data['chief_complaint'],
-            'queue_date' => now()->toDateString(),
         ]);
 
         $this->broadcastQueueUpdate($clinicId, $doctorId);
 
         return $queueItem;
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private function createQueueItem(int $clinicId, int $doctorId, array $attributes): QueueItem
+    {
+        return DB::transaction(function () use ($clinicId, $doctorId, $attributes): QueueItem {
+            User::where('clinic_id', $clinicId)->lockForUpdate()->findOrFail($doctorId);
+            $date = now()->toDateString();
+
+            return QueueItem::create([
+                ...$attributes,
+                'clinic_id' => $clinicId,
+                'doctor_id' => $doctorId,
+                'queue_number' => $this->generateQueueNumber($clinicId, $doctorId, $date),
+                'token' => $this->generateToken(),
+                'position' => $this->getNextPosition($clinicId, $doctorId, $date),
+                'status' => 'waiting',
+                'queue_date' => $date,
+            ]);
+        }, 3);
     }
 
     public function callPatient(QueueItem $queueItem): QueueItem
@@ -184,7 +185,7 @@ class QueueService
     /** @return array<string, mixed> */
     public function getQueueSnapshot(int $clinicId, int $doctorId): array
     {
-        $cacheKey = "queue_snap:{$clinicId}:{$doctorId}";
+        $cacheKey = "queue_snap:v2:{$clinicId}:{$doctorId}";
 
         /** @var array<string, mixed> */
         return Cache::remember($cacheKey, 30, function () use ($clinicId, $doctorId): array {
@@ -206,11 +207,11 @@ class QueueService
         });
     }
 
-    private function generateQueueNumber(int $clinicId, int $doctorId): string
+    private function generateQueueNumber(int $clinicId, int $doctorId, string $date): string
     {
         $count = QueueItem::where('clinic_id', $clinicId)
             ->where('doctor_id', $doctorId)
-            ->whereDate('queue_date', now()->toDateString())
+            ->whereDate('queue_date', $date)
             ->count();
 
         return str_pad((string) ($count + 1), 3, '0', STR_PAD_LEFT);
@@ -225,12 +226,12 @@ class QueueService
         return $token;
     }
 
-    private function getNextPosition(int $clinicId, int $doctorId): int
+    private function getNextPosition(int $clinicId, int $doctorId, ?string $date = null): int
     {
         $count = QueueItem::where('clinic_id', $clinicId)
             ->where('doctor_id', $doctorId)
             ->where('status', 'waiting')
-            ->whereDate('queue_date', now()->toDateString())
+            ->whereDate('queue_date', $date ?? now()->toDateString())
             ->count();
 
         return $count + 1;
