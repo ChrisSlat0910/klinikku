@@ -20,6 +20,17 @@ class QueueController extends BaseController
 {
     public function __construct(private QueueService $queueService, private ClinicCalendar $calendar) {}
 
+    public function doctors(): JsonResponse
+    {
+        $doctors = User::where('clinic_id', app('clinic_id'))
+            ->where('status', 'active')
+            ->whereHas('roles', fn ($roles) => $roles->where('guard_name', 'web')
+                ->whereNull('roles.clinic_id')->whereIn('name', ['dokter', 'dokter_pj']))
+            ->orderBy('name')->get(['id', 'name', 'position']);
+
+        return $this->success($doctors);
+    }
+
     public function index(Request $request): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
@@ -37,7 +48,7 @@ class QueueController extends BaseController
             $query->where('status', $request->status);
         }
 
-        $items = $query->with(['patient', 'doctor'])
+        $items = $query->with(['patient', 'doctor', 'room'])
             ->orderBy('position')
             ->paginate(50);
 
@@ -167,11 +178,15 @@ class QueueController extends BaseController
             return $this->notFound('Queue item not found.');
         }
 
-        $queueItem->update([
-            'vital_signs' => $request->validated(),
-            'status' => 'in_progress',
-        ]);
+        return $this->success($this->queueService->recordVitals($queueItem, $request->validated()));
+    }
 
-        return $this->success($queueItem);
+    public function assignRoom(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate(['room_id' => ['present', 'nullable', 'integer', 'min:1']]);
+        $visit = QueueItem::where('clinic_id', app('clinic_id'))->findOrFail($id);
+        $roomId = $validated['room_id'] === null ? null : (int) $validated['room_id'];
+
+        return $this->success($this->queueService->assignRoom($visit, $roomId));
     }
 }

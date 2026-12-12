@@ -72,9 +72,8 @@ class PermissionSeeder extends Seeder
                 'pharmacy.view', 'pharmacy.manage',
                 'prescription.view', 'prescription.dispense',
             ],
-            'kasir' => [
-                'billing.view', 'billing.process',
-                'queue.view',
+            'front_desk' => [
+                'queue.view', 'queue.register', 'queue.call', 'billing.view', 'billing.process',
             ],
             'analis' => [
                 'lab.view', 'lab.result',
@@ -101,7 +100,7 @@ class PermissionSeeder extends Seeder
         ];
 
         foreach ($roles as $roleName => $rolePermissions) {
-            $role = Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
+            $role = Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web', 'clinic_id' => null]);
             $role->syncPermissions($rolePermissions);
         }
     }

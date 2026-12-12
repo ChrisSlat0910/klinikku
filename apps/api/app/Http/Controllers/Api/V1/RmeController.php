@@ -53,9 +53,13 @@ class RmeController extends BaseController
         ]);
     }
 
-    public function show(int $id): JsonResponse
+    public function show(Request $request, int $id): JsonResponse
     {
         $clinicId = (int) app('clinic_id');
+        $viewer = $request->user();
+        $prescribingDoctorId = $viewer instanceof User && $viewer->hasAnyRole(['dokter', 'dokter_pj'])
+            ? $viewer->getKey()
+            : null;
 
         $rme = MedicalRecord::withoutGlobalScope('clinic')
             ->where(function ($query) use ($clinicId): void {
@@ -64,7 +68,12 @@ class RmeController extends BaseController
                         ->where('clinic_id', $clinicId)
                         ->where('granted', true));
             })
-            ->with(['patient', 'doctor', 'diagnoses', 'prescriptions.items', 'referral', 'labOrders.result'])
+            ->with([
+                'patient', 'doctor', 'diagnoses', 'referral', 'labOrders.result',
+                'prescriptions' => fn ($prescriptions) => $prescriptions->with(['items', 'doctor:id,name'])
+                    ->when($prescribingDoctorId !== null,
+                        fn ($query) => $query->where('doctor_id', $prescribingDoctorId)),
+            ])
             ->find($id);
 
         if (! $rme instanceof MedicalRecord) {

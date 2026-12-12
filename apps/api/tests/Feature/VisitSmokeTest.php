@@ -47,7 +47,7 @@ class VisitSmokeTest extends TestCase
         $user->assignRole('owner');
         $doctor = $this->createStaff($clinic, 'dokter');
         $pharmacist = $this->createStaff($clinic, 'apoteker');
-        $cashier = $this->createStaff($clinic, 'kasir');
+        $cashier = $this->createStaff($clinic, 'front_desk');
 
         $login = $this->postJson('/api/v1/auth/login', ['email' => $user->email, 'password' => 'fixture-password'])->assertOk();
         $this->withToken($login->json('data.token'));
