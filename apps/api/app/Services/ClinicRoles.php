@@ -10,7 +10,7 @@ use Spatie\Permission\Models\Role;
 
 class ClinicRoles
 {
-    public const PRESETS = ['owner', 'dokter', 'dokter_pj', 'perawat', 'apoteker', 'kasir', 'analis', 'admin'];
+    public const PRESETS = ['owner', 'dokter', 'dokter_pj', 'perawat', 'front_desk', 'apoteker', 'analis', 'admin'];
 
     /** @return Builder<Role> */
     public static function visibleTo(int $clinicId): Builder

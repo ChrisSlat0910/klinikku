@@ -23,7 +23,7 @@ class UserSeeder extends Seeder
         $this->createUser($pratama->id, 'dr. Andi Wijaya', 'andi@pratama.demo', 'password', 'dokter');
         $this->createUser($pratama->id, 'Ns. Rina Putri', 'rina@pratama.demo', 'password', 'perawat');
         $this->createUser($pratama->id, 'Apt. Dewi Lestari', 'dewi@pratama.demo', 'password', 'apoteker');
-        $this->createUser($pratama->id, 'Budi Kasir', 'kasir@pratama.demo', 'password', 'kasir');
+        $this->createUser($pratama->id, 'Budi Front Desk', 'kasir@pratama.demo', 'password', 'front_desk');
         $this->createUser($pratama->id, 'Ahmad Analis', 'analis@pratama.demo', 'password', 'analis');
 
         // Klinik Utama

@@ -6,9 +6,13 @@ export default defineNuxtConfig({
     '@vueuse/nuxt'
   ],
   devtools: {
-    enabled: true
+    enabled: false
   },
-  css: ['~/assets/css/main.css'],
+  app: {
+    head: { viewport: 'width=device-width, initial-scale=1, viewport-fit=cover' }
+  },
+  css: ['~/assets/css/main.css', '~/assets/css/clinic-tablet.css'],
+  colorMode: { preference: 'light', fallback: 'light' },
   runtimeConfig: {
     public: {
       apiBaseUrl: '',
@@ -17,9 +21,6 @@ export default defineNuxtConfig({
       reverbPort: '8080',
       reverbScheme: 'http'
     }
-  },
-  routeRules: {
-    '/': { prerender: true }
   },
   compatibilityDate: '2026-06-30',
   eslint: {

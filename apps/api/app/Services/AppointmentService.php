@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Jobs\SendAppointmentReminderJob;
 use App\Models\Appointment;
+use App\Models\Clinic;
 use App\Models\StaffSchedule;
 use App\Models\User;
 use Carbon\Carbon;
@@ -79,15 +80,16 @@ class AppointmentService
      */
     public function book(int $clinicId, array $data): Appointment
     {
-        $zone = $this->calendar->timezone($clinicId);
-        $start = Carbon::parse($data['scheduled_at'], $zone)->utc();
         $duration = (int) ($data['duration_minutes'] ?? 15);
-        $end = $start->copy()->addMinutes($duration);
 
-        $appointment = DB::transaction(function () use ($clinicId, $data, $start, $end, $duration): Appointment {
+        $appointment = DB::transaction(function () use ($clinicId, $data, $duration): Appointment {
+            Clinic::query()->lockForUpdate()->findOrFail($clinicId);
             User::where('clinic_id', $clinicId)->lockForUpdate()->findOrFail($data['doctor_id']);
 
-            $day = $start->copy()->setTimezone($this->calendar->timezone($clinicId))->startOfDay();
+            $zone = $this->calendar->timezone($clinicId);
+            $start = Carbon::parse($data['scheduled_at'], $zone)->utc();
+            $end = $start->copy()->addMinutes($duration);
+            $day = $start->copy()->setTimezone($zone)->startOfDay();
             $working = collect($this->workingHours($clinicId, $data['doctor_id'], $day))
                 ->contains(fn (array $window): bool => $start->gte($window[0]) && $end->lte($window[1]));
             if (! $working) {
@@ -123,7 +125,7 @@ class AppointmentService
         // Send WA confirmation
         $patient = $appointment->patient;
         $doctor = $appointment->doctor;
-        $scheduledAt = Carbon::parse($appointment->scheduled_at)->setTimezone($zone);
+        $scheduledAt = Carbon::parse($appointment->scheduled_at)->setTimezone($this->calendar->timezone($clinicId));
 
         if ($patient !== null && $doctor !== null) {
             $message = "Janji temu Anda telah dikonfirmasi!\n"

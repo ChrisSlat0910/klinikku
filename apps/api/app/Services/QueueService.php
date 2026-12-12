@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Events\DisplayRefresh;
 use App\Events\PatientCalled;
 use App\Events\QueueUpdated;
+use App\Models\Appointment;
 use App\Models\Clinic;
+use App\Models\ConsultationRoom;
 use App\Models\Patient;
 use App\Models\QueueItem;
 use App\Models\User;
@@ -37,7 +39,7 @@ class QueueService
         $message = "Halo {$data['patient_name']}! Antrian Anda telah terdaftar.\n"
             ."No. Antrian: {$queueItem->queue_number}\n"
             ."Posisi: {$queueItem->position}\n"
-            .'Pantau antrian: '.config('app.url')."/q/{$queueItem->token}";
+            .'Pantau antrian: '.rtrim((string) (config('app.web_url') ?: config('app.url')), '/')."/q/{$queueItem->token}";
 
         $this->notificationService->sendWa(
             $clinicId,
@@ -67,6 +69,64 @@ class QueueService
         $this->broadcastQueueUpdate($clinicId, $doctorId);
 
         return $queueItem;
+    }
+
+    /** @return array{QueueItem, bool} */
+    public function checkInAppointment(int $clinicId, int $appointmentId): array
+    {
+        [$visit, $created] = DB::transaction(function () use ($clinicId, $appointmentId): array {
+            Clinic::query()->lockForUpdate()->findOrFail($clinicId);
+            $appointment = Appointment::where('clinic_id', $clinicId)->lockForUpdate()->findOrFail($appointmentId);
+            if ($appointment->queue_item_id !== null) {
+                return [QueueItem::where('clinic_id', $clinicId)->findOrFail($appointment->queue_item_id), false];
+            }
+            if ($appointment->status !== 'confirmed'
+                || ! $appointment->scheduled_at->copy()->setTimezone($this->calendar->timezone($clinicId))->isSameDay($this->calendar->today($clinicId))) {
+                throw new ConflictHttpException('Only confirmed appointments scheduled for today can be checked in.');
+            }
+            if (! User::where('clinic_id', $clinicId)->where('status', 'active')->whereKey($appointment->doctor_id)->exists()) {
+                throw new ConflictHttpException('The assigned doctor is not active.');
+            }
+            $patient = Patient::where('clinic_id', $clinicId)->findOrFail($appointment->patient_id);
+            $visit = $this->createQueueItem($clinicId, $appointment->doctor_id, [
+                'patient_id' => $patient->id,
+                'patient_name' => $patient->name,
+                'patient_phone' => $patient->phone,
+                'chief_complaint' => $appointment->notes ?? '',
+            ]);
+            $appointment->update(['queue_item_id' => $visit->id]);
+
+            return [$visit, true];
+        }, 3);
+        if ($created) {
+            $this->broadcastQueueUpdate($clinicId, $visit->doctor_id);
+        }
+
+        return [$visit, $created];
+    }
+
+    public function assignRoom(QueueItem $visit, ?int $roomId): QueueItem
+    {
+        $visit = DB::transaction(function () use ($visit, $roomId): QueueItem {
+            $locked = $this->lockQueueItem($visit);
+            $day = $this->calendar->today($locked->clinic_id)->toDateString();
+            if (! in_array($locked->status, QueueItem::OPEN_STATUSES, true) || $locked->queue_date->toDateString() !== $day) {
+                throw new ConflictHttpException('Only open visits for today can change rooms.');
+            }
+            if ($roomId !== null) {
+                $room = ConsultationRoom::where('clinic_id', $locked->clinic_id)->findOrFail($roomId);
+                if (! $room->is_active || $room->visits()->where('clinic_id', $locked->clinic_id)
+                    ->where('id', '!=', $locked->id)->whereDate('queue_date', $day)
+                    ->whereIn('status', QueueItem::OPEN_STATUSES)->exists()) {
+                    throw new ConflictHttpException('This room is no longer available.');
+                }
+            }
+            $locked->update(['room_id' => $roomId]);
+
+            return $locked;
+        }, 3);
+
+        return $visit->load(['room', 'doctor']);
     }
 
     /** @param array<string, mixed> $attributes */
@@ -130,6 +190,8 @@ class QueueService
             }
 
             $locked->update(['status' => 'done', 'completed_at' => now()]);
+            Appointment::where('clinic_id', $locked->clinic_id)->where('queue_item_id', $locked->id)
+                ->where('status', 'confirmed')->update(['status' => 'completed']);
             $this->recalculatePositions($locked->clinic_id, $locked->doctor_id, $locked->queue_date->toDateString());
 
             return $locked;
@@ -139,6 +201,27 @@ class QueueService
         $this->broadcastQueueUpdate($queueItem->clinic_id, $queueItem->doctor_id);
 
         return $queueItem;
+    }
+
+    /** @param array<string, mixed> $measurements */
+    public function recordVitals(QueueItem $visit, array $measurements): QueueItem
+    {
+        $visit = DB::transaction(function () use ($visit, $measurements): QueueItem {
+            $locked = $this->lockQueueItem($visit);
+            if (! in_array($locked->status, QueueItem::OPEN_STATUSES, true)) {
+                throw new ConflictHttpException('Vital signs cannot be saved on a closed visit.');
+            }
+            $wasWaiting = $locked->status === 'waiting';
+            $locked->update(['vital_signs' => $measurements, 'status' => 'in_progress']);
+            if ($wasWaiting) {
+                $this->recalculatePositions($locked->clinic_id, $locked->doctor_id, $locked->queue_date->toDateString());
+            }
+
+            return $locked;
+        }, 3);
+        $this->broadcastQueueUpdate($visit->clinic_id, $visit->doctor_id);
+
+        return $visit;
     }
 
     public function transferQueue(QueueItem $queueItem, int $newDoctorId): QueueItem

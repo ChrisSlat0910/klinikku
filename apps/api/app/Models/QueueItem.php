@@ -11,10 +11,13 @@ class QueueItem extends Model
 {
     use HasClinicScope;
 
+    public const OPEN_STATUSES = ['waiting', 'called', 'in_progress'];
+
     protected $fillable = [
         'clinic_id',
         'doctor_id',
         'patient_id',
+        'room_id',
         'queue_number',
         'token',
         'position',
@@ -51,6 +54,12 @@ class QueueItem extends Model
     public function patient(): BelongsTo
     {
         return $this->belongsTo(Patient::class);
+    }
+
+    /** @return BelongsTo<ConsultationRoom, $this> */
+    public function room(): BelongsTo
+    {
+        return $this->belongsTo(ConsultationRoom::class, 'room_id');
     }
 
     /** @return HasOne<Invoice> */

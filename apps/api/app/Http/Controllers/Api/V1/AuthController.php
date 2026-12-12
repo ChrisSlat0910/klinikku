@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Requests\Auth\StaffLoginRequest;
 use App\Models\User;
+use App\Services\PermissionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
 class AuthController extends BaseController
 {
+    public function __construct(private PermissionService $permissions) {}
+
     public function login(StaffLoginRequest $request): JsonResponse
     {
         $user = User::where('email', $request->email)->first();
@@ -68,9 +71,11 @@ class AuthController extends BaseController
                 'name' => $user->clinic->name,
                 'slug' => $user->clinic->slug,
                 'clinic_type' => $user->clinic->clinic_type,
+                'timezone' => $user->clinic->timezone,
+                'feature_flags' => $user->clinic->feature_flags ?? [],
             ] : null,
             'roles' => $user->getRoleNames(),
-            'permissions' => $user->getAllPermissions()->pluck('name'),
+            'permissions' => $this->permissions->effectiveNames($user),
             'status' => $user->status,
         ];
     }
