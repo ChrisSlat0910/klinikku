@@ -77,10 +77,6 @@ class PrescriptionController extends BaseController
                 ->whereIn('id', $drugIds)
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
-            if ($drugs->count() !== count($drugIds)) {
-                throw ValidationException::withMessages(['items' => 'One or more drugs are no longer available.']);
-            }
-
             $prescription = Prescription::create([
                 'clinic_id' => $record->clinic_id,
                 'medical_record_id' => $record->id,
@@ -92,7 +88,11 @@ class PrescriptionController extends BaseController
 
             foreach ($data['items'] as $item) {
                 if (isset($item['drug_id'])) {
-                    $drug = $drugs[$item['drug_id']];
+                    $drug = $drugs->get($item['drug_id']);
+                    if ($drug === null) {
+                        throw ValidationException::withMessages(['items' => 'One or more drugs are no longer available.']);
+                    }
+
                     $label = collect([$drug->name, $drug->strength, $drug->dosage_form])->filter()->implode(' · ');
                     $item['drug_name'] = Str::limit($label, 255, '');
                 }

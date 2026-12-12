@@ -57,6 +57,9 @@ class RmeController extends BaseController
     {
         $clinicId = (int) app('clinic_id');
         $viewer = $request->user();
+        $prescribingDoctorId = $viewer instanceof User && $viewer->hasAnyRole(['dokter', 'dokter_pj'])
+            ? $viewer->getKey()
+            : null;
 
         $rme = MedicalRecord::withoutGlobalScope('clinic')
             ->where(function ($query) use ($clinicId): void {
@@ -68,8 +71,8 @@ class RmeController extends BaseController
             ->with([
                 'patient', 'doctor', 'diagnoses', 'referral', 'labOrders.result',
                 'prescriptions' => fn ($prescriptions) => $prescriptions->with(['items', 'doctor:id,name'])
-                    ->when($viewer instanceof User && $viewer->hasAnyRole(['dokter', 'dokter_pj']),
-                        fn ($query) => $query->where('doctor_id', $viewer->getKey())),
+                    ->when($prescribingDoctorId !== null,
+                        fn ($query) => $query->where('doctor_id', $prescribingDoctorId)),
             ])
             ->find($id);
 
